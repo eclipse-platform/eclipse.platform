@@ -1,0 +1,2 @@
+This is deliberately not an Ant XML build file: it is only parsed by
+org.eclipse.ant.tests.core.support.projecthelpers.TestCustomFormatProjectHelper (Bug 205).

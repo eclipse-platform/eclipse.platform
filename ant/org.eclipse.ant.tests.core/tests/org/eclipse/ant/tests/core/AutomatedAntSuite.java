@@ -15,6 +15,7 @@ package org.eclipse.ant.tests.core;
 
 import org.eclipse.ant.tests.core.tests.FrameworkTests;
 import org.eclipse.ant.tests.core.tests.OptionTests;
+import org.eclipse.ant.tests.core.tests.ProjectHelperDispatchTests;
 import org.eclipse.ant.tests.core.tests.ProjectTests;
 import org.eclipse.ant.tests.core.tests.PropertyTests;
 import org.eclipse.ant.tests.core.tests.TargetTests;
@@ -43,6 +44,7 @@ import org.junit.platform.suite.api.Suite;
 		TaskTests.class, //
 		TypeTests.class, //
 		PropertyTests.class, //
+		ProjectHelperDispatchTests.class, //
 })
 public class AutomatedAntSuite {
 	//
