@@ -1,5 +1,5 @@
 /*******************************************************************************
- * Copyright (c) 2000, 2019 IBM Corporation and others.
+ * Copyright (c) 2000, 2026 IBM Corporation and others.
  *
  * This program and the accompanying materials
  * are made available under the terms of the Eclipse Public License 2.0
@@ -423,7 +423,8 @@ public class CompareEditor extends EditorPart
 		}
 		IEditorInput input= getEditorInput();
 		if (input instanceof CompareEditorInput ci) {
-			if (ci.getCompareResult() == null) {
+			// result is set before the job has finished (prefetching), so also check state
+			if (ci.getCompareResult() == null || getState() == INITIALIZING || getState() == STILL_INITIALIZING) {
 				if (getState() == INITIALIZING) {
 					getSite().setSelectionProvider(new CompareEditorSelectionProvider());
 					setPageLater();
