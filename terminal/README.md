@@ -21,6 +21,7 @@ The foundation bundle providing the terminal control widget and connector framew
 - Terminal connector extension point (`org.eclipse.terminal.control.connectors`)
 - VT100/VT102-compatible terminal emulation (subset)
 - Support for screen-oriented applications (vi, Emacs, readline-enabled apps)
+- Tab and Shift+Tab go to the connected program; Ctrl+Shift+Tab moves the focus out of the terminal
 
 **Key APIs:**
 - `ITerminalConnector` - Interface for connection type implementations

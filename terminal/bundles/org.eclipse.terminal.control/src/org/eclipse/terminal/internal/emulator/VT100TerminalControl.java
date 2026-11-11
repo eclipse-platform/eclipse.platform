@@ -603,7 +603,7 @@ public class VT100TerminalControl implements ITerminalControlForText, ITerminalC
 			Map.entry(SWT.ARROW_UP, new XtermKey(1, 'A')), Map.entry(SWT.ARROW_DOWN, new XtermKey(1, 'B')),
 			Map.entry(SWT.ARROW_RIGHT, new XtermKey(1, 'C')), Map.entry(SWT.ARROW_LEFT, new XtermKey(1, 'D')),
 			Map.entry(SWT.HOME, new XtermKey(1, 'H')), Map.entry(SWT.END, new XtermKey(1, 'F')),
-			Map.entry(SWT.INSERT, new XtermKey(2, '~')),
+			Map.entry(SWT.INSERT, new XtermKey(2, '~')), Map.entry((int) SWT.DEL, new XtermKey(3, '~')),
 			Map.entry(SWT.PAGE_UP, new XtermKey(5, '~')), Map.entry(SWT.PAGE_DOWN, new XtermKey(6, '~')),
 			Map.entry(SWT.F1, new XtermKey(1, 'P')), Map.entry(SWT.F2, new XtermKey(1, 'Q')),
 			Map.entry(SWT.F3, new XtermKey(1, 'R')), Map.entry(SWT.F4, new XtermKey(1, 'S')),
@@ -654,6 +654,66 @@ public class VT100TerminalControl implements ITerminalControlForText, ITerminalC
 	 */
 	private static String bracketed(String text) {
 		return PASTE_START + text.replace("\u001b", "").replace("\u009b", "") + PASTE_END; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+	}
+
+	/**
+	 * What Ctrl alone with a key sends where SWT gives the key's own character: Space
+	 * (NUL, the mark in Emacs), / (undo in Emacs) and the digits as xterm spells them,
+	 * Ctrl+6 being vim's alternate file. Windows hands Ctrl+2 over as '2', so its NUL
+	 * comes from here too.
+	 *
+	 * @param character the character SWT reports
+	 * @return the control character, or the character itself
+	 */
+	public static char ctrlCharacter(char character) {
+		return switch (character) {
+		case ' ', '2' -> '\u0000';
+		case '3' -> '\u001b';
+		case '4' -> '\u001c';
+		case '5' -> '\u001d';
+		case '6' -> '\u001e';
+		case '/', '7' -> '\u001f';
+		case '8' -> '\u007f';
+		default -> character;
+		};
+	}
+
+	/**
+	 * Whether Alt puts ESC before what a key sends, as xterm does. SWT reports AltGr as
+	 * Ctrl+Alt, with the character AltGr types, which goes out as it is. A real Ctrl+Alt
+	 * on a key that types gives a control character instead, which keeps its Alt: ESC
+	 * before it, so Ctrl+Alt+V reaches Codex as itself. Backspace, Enter, Tab and Esc
+	 * are no such keys: Windows gives their control character with AltGr still held
+	 * too, and they keep sending only that. Nor is a dead key, which has no character.
+	 *
+	 * @param stateMask the modifiers of the key event
+	 * @param keyCode   the key of the key event
+	 * @param character the character SWT reports
+	 * @return whether the character goes out with ESC before it
+	 */
+	public static boolean altSendsEscape(int stateMask, int keyCode, char character) {
+		if ((stateMask & SWT.ALT) == 0) {
+			return false;
+		}
+		// a layout's own letter too, Cyrillic or Greek, but not SWT's codes for special keys
+		boolean typingKey = keyCode >= '\u0020' && keyCode != SWT.DEL && (keyCode & SWT.KEYCODE_BIT) == 0;
+		boolean controlCharacter = character > 0 && character < '\u0020' || character == '\u007f';
+		return (stateMask & SWT.CTRL) == 0 || typingKey && controlCharacter;
+	}
+
+	/**
+	 * The modifiers a key goes out with. Delete pressed with AltGr still held, which SWT
+	 * reports as Ctrl+Alt, is a Delete without them; a real Ctrl+Alt+Delete is the
+	 * system's and does not get here.
+	 *
+	 * @param stateMask the modifiers of the key event
+	 * @param keyCode   the key of the key event
+	 * @return the modifiers that count
+	 */
+	public static int keyModifiers(int stateMask, int keyCode) {
+		int modifiers = stateMask & SWT.MODIFIER_MASK;
+		int altGr = SWT.CTRL | SWT.ALT;
+		return keyCode == SWT.DEL && (modifiers & altGr) == altGr ? modifiers & ~altGr : modifiers;
 	}
 
 	protected void sendChar(char chKey, boolean altKeyPressed) {
@@ -895,6 +955,13 @@ public class VT100TerminalControl implements ITerminalControlForText, ITerminalC
 		fFocusListener = new TerminalFocusListener();
 
 		getCtlText().addKeyListener(fKeyHandler);
+		// Shift+Tab is a key for the connected program (back tab, see keyPressed); Ctrl+Shift+Tab moves the focus out
+		// of the terminal, and so does Shift+Tab when nothing is connected
+		getCtlText().addTraverseListener(e -> {
+			if (e.detail == SWT.TRAVERSE_TAB_PREVIOUS) {
+				e.doit = (e.stateMask & SWT.MODIFIER_MASK) != SWT.SHIFT || !isConnected();
+			}
+		});
 		getCtlText().addFocusListener(fFocusListener);
 
 	}
@@ -1054,16 +1121,14 @@ public class VT100TerminalControl implements ITerminalControlForText, ITerminalC
 			event.doit = false;
 
 			char character = event.character;
-			int modifierKeys = event.stateMask & SWT.MODIFIER_MASK;
+			int modifierKeys = keyModifiers(event.stateMask, event.keyCode);
 			boolean ctrlKeyPressed = (event.stateMask & SWT.CTRL) != 0;
 			boolean onlyCtrlKeyPressed = modifierKeys == SWT.CTRL;
 			boolean macCmdKeyPressed = (event.stateMask & SWT.COMMAND) != 0;
 
-			// To fix SPR 110341, we consider the Alt key to be pressed only when the
-			// Control key is _not_ also pressed.  This works around a bug in SWT where,
-			// on European keyboards, the AltGr key being pressed appears to us as Control
-			// + Alt being pressed simultaneously.
-			boolean altKeyPressed = (event.stateMask & SWT.ALT) != 0 && !ctrlKeyPressed;
+			// AltGr, which SWT reports as Ctrl+Alt (SPR 110341), types its character
+			// without ESC; see altSendsEscape
+			boolean altKeyPressed = altSendsEscape(event.stateMask, event.keyCode, character);
 
 			//if (!isConnected()) {
 			if (fState == TerminalState.CLOSED) {
@@ -1079,9 +1144,9 @@ public class VT100TerminalControl implements ITerminalControlForText, ITerminalC
 				return;
 			}
 
-			// Manage the Del key
-			if (event.keyCode == 0x000007f) {
-				sendString("\u001b[3~"); //$NON-NLS-1$
+			// Shift+Tab sends back tab (CSI Z), as xterm and Windows Terminal do: Claude Code switches modes with it
+			if (event.keyCode == SWT.TAB && modifierKeys == SWT.SHIFT) {
+				sendString("\u001b[Z"); //$NON-NLS-1$
 				return;
 			}
 
@@ -1103,7 +1168,7 @@ public class VT100TerminalControl implements ITerminalControlForText, ITerminalC
 			// is 50.
 			// On a Mac, the Cmd key is always used for local commands.
 
-			if (macCmdKeyPressed || (character == '\u0000' && event.keyCode != 50)) {
+			if (macCmdKeyPressed || event.keyCode == SWT.DEL || (character == '\u0000' && event.keyCode != 50)) {
 				// A special key was pressed.  Figure out which one it was and send the
 				// appropriate ANSI escape sequence.
 				//
@@ -1116,6 +1181,12 @@ public class VT100TerminalControl implements ITerminalControlForText, ITerminalC
 				boolean onlyMacCmdKeyPressed = modifierKeys == SWT.COMMAND;
 
 				switch (event.keyCode) {
+				case SWT.DEL:
+					if (!anyModifierPressed) {
+						escSeq = "\u001b[3~"; //$NON-NLS-1$
+					}
+					break;
+
 				case 0x1000001: // Up arrow.
 					if (!anyModifierPressed) {
 						escSeq = fApplicationCursorKeys ? "\u001bOA" : "\u001b[A"; //$NON-NLS-1$ //$NON-NLS-2$
@@ -1281,17 +1352,13 @@ public class VT100TerminalControl implements ITerminalControlForText, ITerminalC
 			Logger.log("stateMask = " + event.stateMask); //$NON-NLS-1$
 
 			if (onlyCtrlKeyPressed) {
-				switch (character) {
-				case ' ':
-					// Send a NUL character -- many terminal emulators send NUL when
-					// Control-Space is pressed.  This is used to set the mark in Emacs.
-					character = '\u0000';
-					break;
-				case '/':
-					// Ctrl+/ is undo in emacs
-					character = '\u001f';
-					break;
+				// a digit Eclipse has a binding for stays with it, as Ctrl+3 (Quick Access) does
+				if (event.keyCode >= '2' && event.keyCode <= '8' && hasKeyBinding(accelerator)) {
+					event.doit = true;
+					processKeyBinding(event, accelerator);
+					return;
 				}
+				character = ctrlCharacter(character);
 			}
 
 			// see javadoc on convertBackspace for details
@@ -1342,7 +1409,8 @@ public class VT100TerminalControl implements ITerminalControlForText, ITerminalC
 		}
 
 		/**
-		 * @return whether an Eclipse key binding active here takes the key
+		 * @return whether an Eclipse key binding active here takes the key; one whose command
+		 *         has no handler here does not, as Cut on Shift+Delete
 		 */
 		private boolean hasKeyBinding(int accelerator) {
 			if (!PlatformUI.isWorkbenchRunning()) {
@@ -1350,7 +1418,10 @@ public class VT100TerminalControl implements ITerminalControlForText, ITerminalC
 			}
 			IBindingService bindingService = PlatformUI.getWorkbench().getAdapter(IBindingService.class);
 			KeyStroke keyStroke = SWTKeySupport.convertAcceleratorToKeyStroke(accelerator);
-			return bindingService != null && bindingService.getPerfectMatch(KeySequence.getInstance(keyStroke)) != null;
+			Binding binding = bindingService == null ? null
+					: bindingService.getPerfectMatch(KeySequence.getInstance(keyStroke));
+			ParameterizedCommand command = binding == null ? null : binding.getParameterizedCommand();
+			return command != null && command.getCommand().isHandled();
 		}
 
 		/*
