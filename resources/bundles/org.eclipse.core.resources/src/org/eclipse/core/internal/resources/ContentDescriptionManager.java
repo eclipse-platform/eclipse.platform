@@ -502,15 +502,22 @@ public class ContentDescriptionManager implements IManager, IRegistryChangeListe
 		if (bundleContext == null) {
 			return ""; //$NON-NLS-1$
 		}
-		String ID = Arrays.stream(bundleContext.getBundles())
-				.map(bundle -> String.format("%d %s %s", bundle.getBundleId(), bundle.getSymbolicName(), //$NON-NLS-1$
-						bundle.getVersion()))
+		String state = Arrays.stream(bundleContext.getBundles())
+				.map(ContentDescriptionManager::toStateEntry)
 				.sorted().collect(Collectors.joining(System.lineSeparator()));
+		return hash(state);
+	}
+
+	private static String toStateEntry(Bundle bundle) {
+		return bundle.getBundleId() + " " + bundle.getSymbolicName() + " " + bundle.getVersion(); //$NON-NLS-1$ //$NON-NLS-2$
+	}
+
+	private static String hash(String value) {
 		try {
 			MessageDigest digest = MessageDigest.getInstance("SHA-256"); //$NON-NLS-1$
-			return HexFormat.of().formatHex(digest.digest(ID.getBytes(StandardCharsets.UTF_8)));
+			return HexFormat.of().formatHex(digest.digest(value.getBytes(StandardCharsets.UTF_8)));
 		} catch (NoSuchAlgorithmException e) {
-			return Integer.toHexString(ID.hashCode());
+			return Integer.toHexString(value.hashCode());
 		}
 	}
 
