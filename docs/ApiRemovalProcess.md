@@ -11,6 +11,10 @@ To mark an API Java program element for removal:
 PMC approval for planned API removal is required, either via the pull request or via the mailing list.
 After 2 years of announced deletion (i.e. deprecation for removal), the API may be removed.
 
+The eventual removal of an API must be noted in the [New and Noteworthy section](https://github.com/eclipse-platform/www.eclipse.org-eclipse/tree/master/news) of the corresponding project for the affected release.
+When marking significant API elements for removal, a corresponding N&N entry is recommended.
+In both cases the note should name the affected API explicitly and should explain the rational and migration paths for existing consumers.
+
 Note:
 - The PMC may decide to back out of an API removal
 - In general, removing a deprecated API does NOT cause the increase of the major version segment.
