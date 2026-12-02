@@ -61,10 +61,22 @@ public class VirtualFindAction extends Action implements IUpdate {
 
 	private final TreeModelViewer fClientViewer;
 
+	/**
+	 * Auto-expand level of the virtual viewer the search runs on. With
+	 * <code>0</code> only the elements expanded in the client viewer are
+	 * searched.
+	 */
+	private final int fAutoExpandLevel;
+
 	private static class VirtualViewerListener implements IViewerUpdateListener, ILabelUpdateListener {
 
-		private boolean fViewerUpdatesComplete = false;
-		private boolean fLabelUpdatesComplete = false;
+		private static final int VIEWER_UPDATES_COMPLETE = 1 << 0;
+		private static final int LABEL_UPDATES_COMPLETE = 1 << 1;
+
+		// Bits of the completed update sequences. Written in the UI thread, polled by
+		// the progress dialog's worker thread. Volatile suffices since there is
+		// only a single writer.
+		private volatile int fCompleteUpdates = 0;
 		private IProgressMonitor fProgressMonitor;
 		private int fRemainingUpdatesCount = 0;
 
@@ -76,11 +88,11 @@ public class VirtualFindAction extends Action implements IUpdate {
 		}
 		@Override
 		public void labelUpdatesBegin() {
-			fLabelUpdatesComplete = false;
+			fCompleteUpdates &= ~LABEL_UPDATES_COMPLETE;
 		}
 		@Override
 		public void labelUpdatesComplete() {
-			fLabelUpdatesComplete = true;
+			fCompleteUpdates |= LABEL_UPDATES_COMPLETE;
 			completeProgress();
 		}
 
@@ -94,12 +106,16 @@ public class VirtualFindAction extends Action implements IUpdate {
 		}
 		@Override
 		public void viewerUpdatesBegin() {
-			fViewerUpdatesComplete = false;
+			fCompleteUpdates &= ~VIEWER_UPDATES_COMPLETE;
 		}
 		@Override
 		public void viewerUpdatesComplete() {
-			fViewerUpdatesComplete = true;
+			fCompleteUpdates |= VIEWER_UPDATES_COMPLETE;
 			completeProgress();
+		}
+
+		private boolean isComplete() {
+			return fCompleteUpdates == (VIEWER_UPDATES_COMPLETE | LABEL_UPDATES_COMPLETE);
 		}
 
 		private void completeProgress() {
@@ -107,7 +123,7 @@ public class VirtualFindAction extends Action implements IUpdate {
 			synchronized (this) {
 				pm = fProgressMonitor;
 			}
-			if (pm != null && fLabelUpdatesComplete && fViewerUpdatesComplete) {
+			if (pm != null && isComplete()) {
 				pm.done();
 			}
 		}
@@ -118,7 +134,7 @@ public class VirtualFindAction extends Action implements IUpdate {
 				pm = fProgressMonitor;
 				fRemainingUpdatesCount -= count;
 			}
-			if (pm != null && fLabelUpdatesComplete && fViewerUpdatesComplete) {
+			if (pm != null && isComplete()) {
 				pm.worked(count);
 			}
 		}
@@ -147,8 +163,30 @@ public class VirtualFindAction extends Action implements IUpdate {
 		}
 	}
 
+	/**
+	 * Creates a find action that searches the elements currently expanded in
+	 * the given viewer.
+	 *
+	 * @param viewer the viewer to search
+	 */
 	public VirtualFindAction(TreeModelViewer viewer) {
+		this(viewer, 0);
+	}
+
+	/**
+	 * Creates a find action that additionally searches elements that are collapsed
+	 * in the given viewer, down to the given level.
+	 *
+	 * @param viewer          the viewer to search
+	 * @param autoExpandLevel the number of tree levels to search regardless of
+	 *                        their expansion state in the viewer, or
+	 *                        {@link org.eclipse.debug.internal.ui.viewers.model.provisional.ITreeModelViewer#ALL_LEVELS}
+	 *                        (only use the latter for models whose tree is finite
+	 *                        and reasonably small)
+	 */
+	public VirtualFindAction(TreeModelViewer viewer, int autoExpandLevel) {
 		fClientViewer = viewer;
+		fAutoExpandLevel = autoExpandLevel;
 
 		setText(ActionMessages.FindAction_0);
 		setId(DebugUIPlugin.getUniqueIdentifier() + ".FindElementAction"); //$NON-NLS-1$
@@ -165,6 +203,7 @@ public class VirtualFindAction extends Action implements IUpdate {
 			clientViewer.getDisplay(),
 			SWT.NONE,
 			clientViewer.getPresentationContext());
+		fVirtualViewer.setAutoExpandLevel(fAutoExpandLevel);
 		fVirtualViewer.setFilters(clientViewer.getFilters());
 		fVirtualViewer.addViewerUpdateListener(listener);
 		fVirtualViewer.addLabelUpdateListener(listener);
@@ -193,10 +232,12 @@ public class VirtualFindAction extends Action implements IUpdate {
 				m -> {
 					synchronized(listener) {
 						listener.fProgressMonitor = m;
-						listener.fProgressMonitor.beginTask(DebugUIPlugin.removeAccelerators(getText()), listener.fRemainingUpdatesCount);
+						// With auto-expansion the number of elements is unknown until they are fetched
+						int totalWork = fAutoExpandLevel == 0 ? listener.fRemainingUpdatesCount : IProgressMonitor.UNKNOWN;
+						listener.fProgressMonitor.beginTask(DebugUIPlugin.removeAccelerators(getText()), totalWork);
 					}
 
-					while ((!listener.fLabelUpdatesComplete || !listener.fViewerUpdatesComplete) && !listener.fProgressMonitor.isCanceled()) {
+					while (!listener.isComplete() && !listener.fProgressMonitor.isCanceled()) {
 						Thread.sleep(1);
 					}
 					synchronized(listener) {
@@ -273,9 +314,15 @@ public class VirtualFindAction extends Action implements IUpdate {
 		ModelDelta stateDelta = new ModelDelta(virtualViewer.getInput(), IModelDelta.NO_CHANGE);
 		virtualViewer.saveElementState(TreePath.EMPTY, stateDelta, IModelDelta.SELECT);
 		// Set the force flag to all select delta in order to override model's selection policy.
+		// Expand the ancestors and reveal the element, since it may be collapsed in the client viewer.
 		stateDelta.accept((delta, depth) -> {
 			if ((delta.getFlags() & IModelDelta.SELECT) != 0) {
-				((ModelDelta)delta).setFlags(delta.getFlags() | IModelDelta.FORCE);
+				((ModelDelta)delta).setFlags(delta.getFlags() | IModelDelta.FORCE | IModelDelta.REVEAL);
+				ModelDelta parent = (ModelDelta) delta.getParentDelta();
+				while (parent != null && parent.getParentDelta() != null) {
+					parent.setFlags(parent.getFlags() | IModelDelta.EXPAND);
+					parent = (ModelDelta) parent.getParentDelta();
+				}
 			}
 			return true;
 		});
