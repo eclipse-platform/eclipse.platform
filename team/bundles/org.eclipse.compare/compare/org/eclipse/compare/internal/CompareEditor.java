@@ -364,7 +364,7 @@ public class CompareEditor extends EditorPart
 						newState[0] = CANCELED;
 					}
 					Display.getDefault().syncExec(() -> {
-						if (fPageBook.isDisposed()) {
+						if (fPageBook.isDisposed() || getEditorInput() != cei) {
 							return;
 						}
 						// we need to register the saveable if we had a previous input or if

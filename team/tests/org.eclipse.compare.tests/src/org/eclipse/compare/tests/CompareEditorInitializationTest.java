@@ -14,9 +14,12 @@
 package org.eclipse.compare.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import java.lang.reflect.InvocationTargetException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -34,6 +37,7 @@ import org.eclipse.swt.SWT;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
+import org.eclipse.ui.IReusableEditor;
 import org.eclipse.ui.IWorkbenchPage;
 import org.eclipse.ui.PlatformUI;
 import org.junit.jupiter.api.AfterEach;
@@ -41,16 +45,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * Regression test for
- * https://github.com/eclipse-platform/eclipse.platform/issues/123: the contents
- * of a compare editor input must only be created once its initialization job
- * has finished, even if the "still initializing" timer fires while it runs.
+ * Tests that the background initialization of a compare editor only creates the
+ * contents of the current input, and only once its job has finished.
  */
-public class CompareEditorOpenRaceTest {
+public class CompareEditorInitializationTest {
 
 	private static final long TIMEOUT_MILLIS = 30_000;
 
-	private HeldInput input;
+	private final List<HeldInput> inputs = new ArrayList<>();
 	private boolean originalUnifiedDiff;
 
 	@BeforeEach
@@ -62,9 +64,7 @@ public class CompareEditorOpenRaceTest {
 
 	@AfterEach
 	void tearDown() {
-		if (input != null) {
-			input.release.countDown();
-		}
+		inputs.forEach(input -> input.release.countDown());
 		store().setValue(ComparePreferencePage.UNIFIED_DIFF, originalUnifiedDiff);
 		IWorkbenchPage page = activePage();
 		if (page != null) {
@@ -73,9 +73,13 @@ public class CompareEditorOpenRaceTest {
 		DisplayUtils.processQueuedEvents();
 	}
 
+	/**
+	 * Regression test for
+	 * https://github.com/eclipse-platform/eclipse.platform/issues/123
+	 */
 	@Test
 	void testContentsCreatedOnlyAfterJobFinished() {
-		input = new HeldInput();
+		HeldInput input = newHeldInput();
 		CompareUI.openCompareEditor(input);
 		DisplayUtils.pumpUntil(() -> input.prepared, "the compare result was not set", TIMEOUT_MILLIS); //$NON-NLS-1$
 
@@ -85,9 +89,43 @@ public class CompareEditorOpenRaceTest {
 		assertEquals(0, input.created, "contents must not be created while the job is running"); //$NON-NLS-1$
 
 		input.release.countDown();
-		DisplayUtils.pumpUntil(() -> Job.getJobManager().find(input).length == 0, "the job did not finish", //$NON-NLS-1$
-				TIMEOUT_MILLIS);
+		DisplayUtils.pumpUntil(() -> !isJobRunning(input), "the job did not finish", TIMEOUT_MILLIS); //$NON-NLS-1$
 		assertEquals(1, input.created, "the contents of an input must be created once"); //$NON-NLS-1$
+	}
+
+	/**
+	 * Regression test for
+	 * https://github.com/eclipse-platform/eclipse.platform/issues/3096
+	 */
+	@Test
+	void testStaleJobIgnoredAfterInputSwitch() {
+		HeldInput first = newHeldInput();
+		CompareUI.openCompareEditor(first);
+		DisplayUtils.pumpUntil(() -> first.prepared, "the first compare result was not set", TIMEOUT_MILLIS); //$NON-NLS-1$
+
+		IReusableEditor editor = assertInstanceOf(IReusableEditor.class, activePage().findEditor(first));
+		HeldInput second = newHeldInput();
+		editor.setInput(second); // cancels the job of the first input
+		DisplayUtils.pumpUntil(() -> second.prepared, "the second compare result was not set", TIMEOUT_MILLIS); //$NON-NLS-1$
+
+		first.release.countDown();
+		DisplayUtils.pumpUntil(() -> !isJobRunning(first), "the first job did not finish", TIMEOUT_MILLIS); //$NON-NLS-1$
+		assertNotNull(activePage().findEditor(second), "the job of the previous input must not close the editor"); //$NON-NLS-1$
+
+		second.release.countDown();
+		DisplayUtils.pumpUntil(() -> !isJobRunning(second), "the second job did not finish", TIMEOUT_MILLIS); //$NON-NLS-1$
+		assertEquals(0, first.created, "contents of the previous input must not be created"); //$NON-NLS-1$
+		assertEquals(1, second.created, "the contents of the new input must be created once"); //$NON-NLS-1$
+	}
+
+	private HeldInput newHeldInput() {
+		HeldInput input = new HeldInput();
+		inputs.add(input);
+		return input;
+	}
+
+	private static boolean isJobRunning(HeldInput input) {
+		return Job.getJobManager().find(input).length > 0;
 	}
 
 	private static final class HeldInput extends CompareEditorInput {
