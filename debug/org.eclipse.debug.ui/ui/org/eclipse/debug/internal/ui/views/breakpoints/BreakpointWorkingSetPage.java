@@ -106,11 +106,7 @@ public class BreakpointWorkingSetPage extends WizardPage implements IWorkingSetP
 		selectAllButton.addSelectionListener(new SelectionAdapter() {
 			@Override
 			public void widgetSelected(SelectionEvent selectionEvent) {
-				BreakpointsViewer viewer = fTViewer.getViewer();
-				viewer.getTree().selectAll();
-				viewer.setCheckedElements(viewer.getStructuredSelection().toArray());
-				viewer.setGrayedElements();
-				viewer.getTree().deselectAll();
+				fTViewer.selectAll();
 				validateInput();
 			}
 		});
@@ -119,8 +115,7 @@ public class BreakpointWorkingSetPage extends WizardPage implements IWorkingSetP
 		deselectAllButton.addSelectionListener(new SelectionAdapter() {
 			@Override
 			public void widgetSelected(SelectionEvent selectionEvent) {
-				BreakpointsViewer viewer = fTViewer.getViewer();
-				viewer.setCheckedElements(new Object[] {});
+				fTViewer.deselectAll();
 				validateInput();
 			}
 		});

@@ -14,14 +14,13 @@
 
 package org.eclipse.debug.internal.ui.importexport.breakpoints;
 
-import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
-import java.util.Vector;
 
 import org.eclipse.core.runtime.Assert;
+import org.eclipse.core.runtime.CoreException;
 import org.eclipse.debug.core.DebugPlugin;
 import org.eclipse.debug.core.model.IBreakpoint;
 import org.eclipse.debug.internal.ui.DebugUIPlugin;
@@ -29,7 +28,6 @@ import org.eclipse.debug.internal.ui.DelegatingModelPresentation;
 import org.eclipse.debug.internal.ui.SWTFactory;
 import org.eclipse.debug.internal.ui.breakpoints.provisional.IBreakpointContainer;
 import org.eclipse.debug.internal.ui.breakpoints.provisional.IBreakpointOrganizer;
-import org.eclipse.debug.internal.ui.views.breakpoints.BreakpointContainer;
 import org.eclipse.debug.internal.ui.views.breakpoints.BreakpointsComparator;
 import org.eclipse.debug.internal.ui.views.breakpoints.BreakpointsContentProvider;
 import org.eclipse.debug.internal.ui.views.breakpoints.BreakpointsLabelProvider;
@@ -40,8 +38,10 @@ import org.eclipse.debug.ui.IDebugUIConstants;
 import org.eclipse.jface.viewers.ICheckStateListener;
 import org.eclipse.jface.viewers.ILabelProvider;
 import org.eclipse.jface.viewers.IStructuredSelection;
+import org.eclipse.jface.viewers.ITreeViewerListener;
 import org.eclipse.jface.viewers.StructuredSelection;
 import org.eclipse.jface.viewers.StructuredViewer;
+import org.eclipse.jface.viewers.TreeExpansionEvent;
 import org.eclipse.jface.viewers.Viewer;
 import org.eclipse.jface.viewers.ViewerFilter;
 import org.eclipse.swt.SWT;
@@ -50,7 +50,6 @@ import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Text;
 import org.eclipse.swt.widgets.Tree;
 import org.eclipse.swt.widgets.TreeItem;
-import org.eclipse.swt.widgets.Widget;
 import org.eclipse.ui.IViewPart;
 
 /**
@@ -68,11 +67,13 @@ public class EmbeddedBreakpointsViewer {
 	private BreakpointsContentProvider fProvider = null;
 	private Tree fTree = null;
 	private BreakpointsViewer fViewer = null;
-	private final Set<IBreakpoint> fCheckedBreakpoints = new HashSet<>();
-	private final ICheckStateListener fCheckListener = event -> {
-		updateCheckedState(event.getElement(), event.getChecked());
-		updateCheckedBreakpointsSet(event.getElement(), event.getChecked());
-	};
+	/**
+	 * The checked breakpoints. This is the single source of truth for the check state: it is independent of the
+	 * filter (which only decides what is shown) and the tree items are always derived from it.
+	 */
+	private final Set<IBreakpoint> fCheckedBreakpoints = new LinkedHashSet<>();
+	private final ICheckStateListener fCheckListener = event -> updateCheckedState(event.getElement(),
+			event.getChecked());
 	private Text filterText;
 	private BreakpointPatternFilter fFilter;
 
@@ -124,7 +125,8 @@ public class EmbeddedBreakpointsViewer {
 		filterText.addModifyListener(e -> {
 			fFilter.setPattern(filterText.getText());
 			fViewer.refresh();
-			restoreCheckedState();
+			// refresh() resets the check boxes from the breakpoint enablement, repaint them
+			refreshCheckedState();
 		});
 		BreakpointsLabelProvider labelprovider = new BreakpointsLabelProvider();
 		if(view != null) {
@@ -146,6 +148,18 @@ public class EmbeddedBreakpointsViewer {
 		fViewer.setComparator(new BreakpointsComparator());
 		fViewer.setLabelProvider(labelprovider);
 		fViewer.addCheckStateListener(fCheckListener);
+		fViewer.addTreeListener(new ITreeViewerListener() {
+			@Override
+			public void treeExpanded(TreeExpansionEvent event) {
+				// items created by the expansion have to be painted from the tracked state
+				refreshCheckedState();
+			}
+
+			@Override
+			public void treeCollapsed(TreeExpansionEvent event) {
+				// nothing to do
+			}
+		});
 		IBreakpointOrganizer[] orgs = null;
 		if(view != null) {
 			 orgs = view.getBreakpointOrganizers();
@@ -182,90 +196,62 @@ public class EmbeddedBreakpointsViewer {
 	 * Performs the initialization of the viewer from a selection
 	 */
 	private void initViewerState() {
-		fViewer.setGrayedElements();
-		fViewer.setCheckedElements(new Object[] {});
 		fCheckedBreakpoints.clear();
-		ArrayList<IBreakpoint> list = new ArrayList<>();
 		for (Object item : fSelection.toArray()) {
 			IBreakpoint breakpoint = (IBreakpoint)DebugPlugin.getAdapter(item, IBreakpoint.class);
 			if(breakpoint != null) {
-				list.add(breakpoint);
-			}
-			else if (item instanceof IBreakpointContainer) {
-				getBreakpointsFromContainers((IBreakpointContainer)item, list);
-			}
-		}
-		for (IBreakpoint element : list) {
-			updateCheckedState(element, true);
-			fCheckedBreakpoints.add(element);
-		}
-	}
-
-	/**
-	 * Updates the tracked set of checked breakpoints when the user changes check state.
-	 */
-	private void updateCheckedBreakpointsSet(Object obj, boolean checked) {
-		IBreakpoint breakpoint = (IBreakpoint) DebugPlugin.getAdapter(obj, IBreakpoint.class);
-		if (breakpoint != null) {
-			if (checked) {
 				fCheckedBreakpoints.add(breakpoint);
-			} else {
-				fCheckedBreakpoints.remove(breakpoint);
 			}
-		} else if (obj instanceof IBreakpointContainer container) {
-			for (IBreakpoint bp : container.getBreakpoints()) {
-				if (checked) {
-					fCheckedBreakpoints.add(bp);
-				} else {
-					fCheckedBreakpoints.remove(bp);
+			else if (item instanceof IBreakpointContainer container) {
+				Collections.addAll(fCheckedBreakpoints, container.getBreakpoints());
+			}
+		}
+		refreshCheckedState();
+	}
+
+	/**
+	 * Replaces the input of the viewer and re-initializes the checked state from it: all enabled breakpoints of
+	 * the new input are checked, whether or not they are currently hidden by the filter.
+	 *
+	 * @param input the new input
+	 */
+	public void setInput(Object input) {
+		Assert.isNotNull(input);
+		fViewer.setInput(input);
+		fCheckedBreakpoints.clear();
+		for (IBreakpoint breakpoint : collectBreakpoints(input, false)) {
+			try {
+				if (breakpoint.isEnabled()) {
+					fCheckedBreakpoints.add(breakpoint);
 				}
+			} catch (CoreException e) {
+				DebugUIPlugin.log(e);
 			}
 		}
+		refreshCheckedState();
 	}
 
 	/**
-	 * Restores the checked state from the tracked set after a viewer refresh.
+	 * Checks all breakpoints that are currently shown, i.e. not hidden by the filter.
 	 */
-	private void restoreCheckedState() {
-		for (TreeItem root : fTree.getItems()) {
-			uncheckAll(root);
-		}
-		for (IBreakpoint bp : fCheckedBreakpoints) {
-			updateCheckedState(bp, true);
-		}
-	}
-
-	private void uncheckAll(TreeItem item) {
-		item.setChecked(false);
-		item.setGrayed(false);
-		for (TreeItem child : item.getItems()) {
-			uncheckAll(child);
-		}
+	public void selectAll() {
+		setChecked(collectBreakpoints(fViewer.getInput(), true), true);
 	}
 
 	/**
-	 * FInds the breakpoints of a given container
-	 * @param container the container to get breakpoints from
-	 * @param list the list of breakpoints to update state for
+	 * Unchecks all breakpoints that are currently shown, i.e. not hidden by the filter.
 	 */
-	private void getBreakpointsFromContainers(IBreakpointContainer container, ArrayList<IBreakpoint> list) {
-		IBreakpoint[] bps = container.getBreakpoints();
-		list.ensureCapacity(list.size() + bps.length);
-		Collections.addAll(list, bps);
+	public void deselectAll() {
+		setChecked(collectBreakpoints(fViewer.getInput(), true), false);
 	}
 
 	/**
-	 * Returns the selection from the viewer with no duplicates
-	 * @return the selection from the viewer with no duplicates
+	 * Returns the checked breakpoints, including those that are currently hidden by the filter.
+	 *
+	 * @return the checked breakpoints, no duplicates
 	 */
 	public IStructuredSelection getCheckedElements() {
-		Vector<Object> selected = new Vector<>();
-		for (Object element : fViewer.getCheckedElements()) {
-			if(!selected.contains(element)) {
-				selected.addElement(element);
-			}
-		}
-		return new StructuredSelection(selected);
+		return new StructuredSelection(fCheckedBreakpoints.toArray());
 	}
 
 	/**
@@ -277,114 +263,78 @@ public class EmbeddedBreakpointsViewer {
 	}
 
 	/**
-	 * finds all occurrences of a widget to update
-	 * @param element the element to search for when finding occurrences
-	 * @return a list of widget occurrences to update or an empty list
+	 * Collects the breakpoints below the given parent.
+	 *
+	 * @param parent the input or a container of the viewer
+	 * @param visibleOnly if <code>true</code> breakpoints (and containers) hidden by the filter are skipped
+	 * @return the breakpoints, in tree order
 	 */
-	private Widget[] searchItems(Object element) {
-		ArrayList<TreeItem> list = new ArrayList<>();
-		for (TreeItem item : fTree.getItems()) {
-			findAllOccurrences(item, element, list);
+	private Set<IBreakpoint> collectBreakpoints(Object parent, boolean visibleOnly) {
+		Set<IBreakpoint> result = new LinkedHashSet<>();
+		collectBreakpoints(parent, visibleOnly, result);
+		return result;
+	}
+
+	private void collectBreakpoints(Object parent, boolean visibleOnly, Set<IBreakpoint> result) {
+		for (Object child : fProvider.getChildren(parent)) {
+			if (visibleOnly && !fFilter.select(fViewer, parent, child)) {
+				continue;
+			}
+			IBreakpoint breakpoint = (IBreakpoint) DebugPlugin.getAdapter(child, IBreakpoint.class);
+			if (breakpoint != null) {
+				result.add(breakpoint);
+			} else {
+				collectBreakpoints(child, visibleOnly, result);
+			}
 		}
-		return list.toArray(new Widget[0]);
 	}
 
 	/**
-	 * performs the actual search for items in the tree
-	 * @param list the list to add matches to
-	 * @param item the item in the tree
-	 * @param element the element to compare
-	 */
-	private void findAllOccurrences(TreeItem item, Object element, ArrayList<TreeItem> list) {
-		if (element.equals(item.getData())) {
-				list.add(item);
-		}
-		for (TreeItem childItem : item.getItems()) {
-			findAllOccurrences(childItem, element, list);
-		}
-	}
-
-	 /**
-	 * Update the checked state of the given element and all of its children.
+	 * Update the checked state of the given element and, if it is a container, of all its shown breakpoints.
 	 *
 	 * @param obj the object that has been changed
 	 * @param enable the checked status of the obj
 	 */
 	private void updateCheckedState(Object obj, boolean enable) {
-		IBreakpoint breakpoint = (IBreakpoint)DebugPlugin.getAdapter(obj, IBreakpoint.class);
-		if (breakpoint != null) {
-			TreeItem item = null;
-			for (Widget element : searchItems(obj)) {
-				item = (TreeItem)element;
-				item.setChecked(enable);
-				refreshParents(item);
-			}
-		}
-		else if (obj instanceof BreakpointContainer) {
-			ArrayList<IBreakpoint> bps = new ArrayList<>();
-			getBreakpointsFromContainers((BreakpointContainer)obj, bps);
-			for (IBreakpoint bp : bps) {
-				updateCheckedState(bp, enable);
-			}
-		}
-	 }
+		IBreakpoint breakpoint = (IBreakpoint) DebugPlugin.getAdapter(obj, IBreakpoint.class);
+		setChecked(breakpoint != null ? Set.of(breakpoint) : collectBreakpoints(obj, true), enable);
+	}
 
-	/**
-	 * refreshes the grayed/checked state of the parents of item
-	 * @param item the item to refresh parents of
-	 */
-	private void refreshParents(TreeItem item) {
-		TreeItem parent = item.getParentItem();
-		while (parent != null) {
-			int checked = getNumberChildrenChecked(parent);
-			if(checked == 0) {
-				parent.setGrayed(false);
-				parent.setChecked(false);
-			}
-			else if(checked == parent.getItemCount()) {
-				if(getNumberChildrenGrayed(parent) > 0) {
-					parent.setGrayed(true);
-				}
-				else {
-					parent.setGrayed(false);
-				}
-		 		parent.setChecked(true);
-			}
-			else {
-				parent.setGrayed(true);
-				parent.setChecked(true);
-			}
-			parent = parent.getParentItem();
+	private void setChecked(Set<IBreakpoint> breakpoints, boolean checked) {
+		if (checked) {
+			fCheckedBreakpoints.addAll(breakpoints);
+		} else {
+			fCheckedBreakpoints.removeAll(breakpoints);
 		}
+		refreshCheckedState();
 	}
 
 	/**
-	 * Gets the number of grayed children for this parent
-	 * @param parent the parent to inspect
-	 * @return treu is any one or more children is grayed, false otherwise
+	 * Paints the checked/grayed state of all tree items from the tracked breakpoints.
 	 */
-	private int getNumberChildrenGrayed(TreeItem parent) {
-		int count = 0;
-		for (TreeItem element : parent.getItems()) {
-			if(element.getGrayed()) {
-				count++;
-			}
+	private void refreshCheckedState() {
+		for (TreeItem item : fTree.getItems()) {
+			applyCheckedState(item);
 		}
-		return count;
 	}
 
-	/**
-	 * Checks to see if all of the children under an given parent are checked or not
-	 * @param children the children to check
-	 * @return true if all children are checked, false otherwise
-	 */
-	private int getNumberChildrenChecked(TreeItem parent) {
-		int count = 0;
-		for (TreeItem element : parent.getItems()) {
-			if(element.getChecked()) {
-				count++;
+	private void applyCheckedState(TreeItem item) {
+		Object data = item.getData();
+		if (data != null) {
+			IBreakpoint breakpoint = (IBreakpoint) DebugPlugin.getAdapter(data, IBreakpoint.class);
+			if (breakpoint != null) {
+				item.setChecked(fCheckedBreakpoints.contains(breakpoint));
+				item.setGrayed(false);
+			} else if (data instanceof IBreakpointContainer) {
+				// derived from the model, as the children of a collapsed container have no items yet
+				Set<IBreakpoint> shown = collectBreakpoints(data, true);
+				long checked = shown.stream().filter(fCheckedBreakpoints::contains).count();
+				item.setChecked(checked > 0);
+				item.setGrayed(checked > 0 && checked < shown.size());
 			}
 		}
-		return count;
+		for (TreeItem child : item.getItems()) {
+			applyCheckedState(child);
+		}
 	}
 }
