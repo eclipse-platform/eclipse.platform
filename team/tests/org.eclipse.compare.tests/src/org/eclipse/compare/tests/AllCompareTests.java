@@ -42,7 +42,7 @@ import org.junit.platform.suite.api.Suite;
 	UnifiedDiffOpenTest.class,
 	StructureCreatorTest.class,
 	CompareFileRevisionEditorInputTest.class,
-	CompareEditorOpenRaceTest.class})
+	CompareEditorInitializationTest.class })
 public class AllCompareTests {
 	// test suite
 }
