@@ -14,7 +14,7 @@ Require-Bundle: org.eclipse.equinox.security;bundle-version="[1.0.0,2.0.0)",
 Bundle-ActivationPolicy: lazy
 Export-Package: org.eclipse.core.internal.net;x-friends:="org.eclipse.ui.net",
  org.eclipse.core.net.proxy
-Bundle-RequiredExecutionEnvironment: JavaSE-17
+Bundle-RequiredExecutionEnvironment: JavaSE-25
 Automatic-Module-Name: org.eclipse.core.net
 Import-Package: com.sun.jna;version="[5.14.0,6.0.0)",
  com.sun.jna.platform.win32;version="[5.14.0,6.0.0)",
