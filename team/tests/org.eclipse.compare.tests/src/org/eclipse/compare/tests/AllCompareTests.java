@@ -41,7 +41,8 @@ import org.junit.platform.suite.api.Suite;
 	CompareOpenEfficiencyTest.class,
 	UnifiedDiffOpenTest.class,
 	StructureCreatorTest.class,
-	CompareFileRevisionEditorInputTest.class})
+	CompareFileRevisionEditorInputTest.class,
+	CompareEditorInitializationTest.class })
 public class AllCompareTests {
 	// test suite
 }
