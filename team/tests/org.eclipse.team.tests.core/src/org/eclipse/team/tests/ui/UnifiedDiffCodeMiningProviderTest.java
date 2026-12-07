@@ -1983,6 +1983,46 @@ public class UnifiedDiffCodeMiningProviderTest {
 	}
 
 	@Test
+	public void testFooterFullAndClippedPaintUseTheSameRenderer() throws Exception {
+		switchToDocument(new Document("common\nold"));
+		assertTrue(open("common\npublic value\n" + "publicvalue\n".repeat(8)).isOK());
+		UnifiedDiffFooterCodeMining footer = footerMining();
+		viewer.getTextWidget().setSize(600, 220);
+		Image full = new Image(display, 600, 220);
+		Image clipped = new Image(display, 600, 220);
+		IPreferenceStore store = EditorsUI.getPreferenceStore();
+		List<String> keys = List.of(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS,
+				AbstractTextEditor.PREFERENCE_SHOW_ENCLOSED_SPACES,
+				AbstractTextEditor.PREFERENCE_SHOW_CARRIAGE_RETURN,
+				AbstractTextEditor.PREFERENCE_SHOW_LINE_FEED);
+		Map<String, Boolean> oldSettings = new LinkedHashMap<>();
+		for (String key : keys) {
+			oldSettings.put(key, store.getBoolean(key));
+		}
+		int oldAlpha = store.getInt(AbstractTextEditor.PREFERENCE_WHITESPACE_CHARACTER_ALPHA_VALUE);
+		try {
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, true);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_ENCLOSED_SPACES, true);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_CARRIAGE_RETURN, false);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_LINE_FEED, false);
+			store.setValue(AbstractTextEditor.PREFERENCE_WHITESPACE_CHARACTER_ALPHA_VALUE, 128);
+			paintFooter(footer, full, 0, 0, full.getBounds());
+			Object cache = footerRenderCache(footer);
+			Rectangle clip = new Rectangle(0, miningRowHeight(footer, viewer.getTextWidget()) * 4, 600, 100);
+			paintFooter(footer, clipped, 0, 0, clip);
+			assertSame(cache, footerRenderCache(footer), "only the damage clip changes between paints");
+			assertEquals(0, differentPixels(full, clipped, clip.y, clip.y + clip.height),
+					"visible footer pixels must not depend on an offscreen whitespace renderer transition");
+		} finally {
+			oldSettings.forEach(store::setValue);
+			store.setValue(AbstractTextEditor.PREFERENCE_WHITESPACE_CHARACTER_ALPHA_VALUE, oldAlpha);
+			full.dispose();
+			clipped.dispose();
+			footer.dispose();
+		}
+	}
+
+	@Test
 	public void testFooterCacheInvalidatesWhenGCAdvancedModeChanges() throws Exception {
 		UnifiedDiffFooterCodeMining footer = styledFooterFixture();
 		Image image = new Image(display, 600, 220);
@@ -2173,12 +2213,17 @@ public class UnifiedDiffCodeMiningProviderTest {
 			gc.setAdvanced(true);
 			blankGC.setBackground(original.getDeletionBackgroundColor());
 			blankGC.fillRectangle(blank.getBounds());
-			Point extent = painting.draw(gc, paintingViewer.getTextWidget(), null, 0, 0);
+			Point fallbackExtent = painting.draw(gc, paintingViewer.getTextWidget(), null, 0, 0);
 			assertNull(footerRenderCache(painting));
 			assertNull(footerField(painting, "styleRanges"));
-			assertThat(differentPixels(blank, image, 0, extent.y))
+			assertThat(differentPixels(blank, image, 0, fallbackExtent.y))
 					.as("the invalidated first paint must retain visible footer text").isGreaterThan(0);
-			assertEquals(extent, painting.draw(gc, paintingViewer.getTextWidget(), null, 0, 0));
+			Point styledExtent = painting.draw(gc, paintingViewer.getTextWidget(), null, 0, 0);
+			assertEquals(fallbackExtent.y, styledExtent.y, "both paints retain uniform row height");
+			assertEquals(new Rectangle(0, 0, styledExtent.x, styledExtent.y), painting.getLastRectangle(),
+					"the stable styled paint updates the overlay bounds");
+			assertEquals(styledExtent, painting.draw(gc, paintingViewer.getTextWidget(), null, 0, 0),
+					"stable cache replay retains the styled extent");
 			assertEquals(2, computations.get());
 			assertNotNull(footerRenderCache(painting));
 		} finally {

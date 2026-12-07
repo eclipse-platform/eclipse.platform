@@ -708,7 +708,7 @@ public class UnifiedDiffCodeMiningProvider extends AbstractCodeMiningProvider {
 
 	public static class UnifiedDiffFooterCodeMining extends DocumentFooterCodeMining implements IUnifiedDiffCodeMining {
 		private record RenderKey(Font font, int lineHeight, int lineSpacing, Color foreground,
-				WhitespaceConfig whitespace, int alpha) {
+				WhitespaceConfig whitespace, int alpha, boolean advanced) {
 		}
 
 		private record RenderCache(RenderKey key, Point extent, List<Rectangle> backgrounds,
@@ -923,8 +923,12 @@ public class UnifiedDiffCodeMiningProvider extends AbstractCodeMiningProvider {
 			}
 			cachedFont = font;
 			WhitespaceConfig whitespace = readWhitespaceConfig(tabWidth);
+			// Translucent whitespace must not switch the renderer partway through a clipped replay.
+			if (whitespace != null && whitespace.alpha() < 255) {
+				gc.setAdvanced(true);
+			}
 			RenderKey key = new RenderKey(font, textWidget.getLineHeight(), textWidget.getLineSpacing(), c,
-					whitespace, gc.getAlpha());
+					whitespace, gc.getAlpha(), gc.getAdvanced());
 			boolean validResources = renderCache != null && renderCache.hasValidResources()
 					&& validStyleResources(styleRanges)
 					&& styledFonts.values().stream().flatMap(styles -> styles.values().stream()).noneMatch(Font::isDisposed);
