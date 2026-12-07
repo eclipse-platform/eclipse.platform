@@ -1801,6 +1801,63 @@ public class UnifiedDiffCodeMiningProviderTest {
 	}
 
 	@Test
+	public void testHeaderCacheRecordedWithEmptyClipMatchesVisiblePaint() throws Exception {
+		switchToDocument(new Document("old line\ncommon"));
+		assertTrue(open("public public public changed\ncommon").isOK());
+		UnifiedDiffLineHeaderCodeMining original = headerMining();
+		List<UnifiedDiffLineHeaderCodeMining> headers = new ArrayList<>();
+		for (int i = 0; i < 2; i++) {
+			Position position = original.getPosition();
+			headers.add(new UnifiedDiffLineHeaderCodeMining(new Position(position.offset, position.length), provider,
+					original.getUnifiedDiff(), original.getTabWidth(), original.getDeletionBackgroundColor(),
+					original.getDetailedDiffColor(), null, viewer));
+		}
+		Image cached = new Image(display, 600, 220);
+		Image fresh = new Image(display, 600, 220);
+		viewer.getTextWidget().setSize(600, 220);
+		IPreferenceStore store = EditorsUI.getPreferenceStore();
+		boolean oldWhitespace = store.getBoolean(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS);
+		boolean oldEnclosed = store.getBoolean(AbstractTextEditor.PREFERENCE_SHOW_ENCLOSED_SPACES);
+		int oldAlpha = store.getInt(AbstractTextEditor.PREFERENCE_WHITESPACE_CHARACTER_ALPHA_VALUE);
+		try {
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, true);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_ENCLOSED_SPACES, true);
+			store.setValue(AbstractTextEditor.PREFERENCE_WHITESPACE_CHARACTER_ALPHA_VALUE, 128);
+			GC gc = new GC(cached);
+			try {
+				gc.setAdvanced(true);
+				assumeTrue(gc.getAdvanced(), "the platform must support advanced rendering");
+				gc.setAdvanced(false);
+				gc.setClipping(0, 0, 0, 0);
+				headers.get(0).draw(gc, viewer.getTextWidget(), null, 0, 0);
+				assertTrue(gc.getAdvanced(), "empty-clip recording must retain renderer-affecting alpha transitions");
+			} finally {
+				gc.dispose();
+			}
+			List<Image> images = List.of(cached, fresh);
+			for (int i = 0; i < images.size(); i++) {
+				gc = new GC(images.get(i));
+				try {
+					gc.setBackground(display.getSystemColor(SWT.COLOR_WHITE));
+					gc.fillRectangle(images.get(i).getBounds());
+					headers.get(i).draw(gc, viewer.getTextWidget(), null, 0, 0);
+				} finally {
+					gc.dispose();
+				}
+			}
+			assertEquals(0, differentPixels(cached, fresh), "empty-clip recording must preserve visible header geometry");
+		} finally {
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, oldWhitespace);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_ENCLOSED_SPACES, oldEnclosed);
+			store.setValue(AbstractTextEditor.PREFERENCE_WHITESPACE_CHARACTER_ALPHA_VALUE, oldAlpha);
+			cached.dispose();
+			fresh.dispose();
+			headers.forEach(ICodeMining::dispose);
+			original.dispose();
+		}
+	}
+
+	@Test
 	public void testHeaderCacheUsesCurrentAlphaForOrdinaryText() throws Exception {
 		switchToDocument(new Document("old line\ncommon"));
 		assertTrue(open("public new line\ncommon").isOK());
@@ -2023,7 +2080,7 @@ public class UnifiedDiffCodeMiningProviderTest {
 	}
 
 	@Test
-	public void testFooterCacheInvalidatesWhenGCAdvancedModeChanges() throws Exception {
+	public void testFooterNormalizesIncomingGCAdvancedMode() throws Exception {
 		UnifiedDiffFooterCodeMining footer = styledFooterFixture();
 		Image image = new Image(display, 600, 220);
 		GC gc = new GC(image);
@@ -2031,16 +2088,18 @@ public class UnifiedDiffCodeMiningProviderTest {
 		boolean oldWhitespace = store.getBoolean(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS);
 		try {
 			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, false);
-			gc.setAdvanced(false);
-			assumeTrue(!gc.getAdvanced(), "the platform must support non-advanced rendering");
-			footer.draw(gc, viewer.getTextWidget(), null, 0, 0);
-			Object cache = footerRenderCache(footer);
-			assertNotNull(cache);
 			gc.setAdvanced(true);
 			assumeTrue(gc.getAdvanced(), "the platform must support advanced rendering");
+			gc.setAdvanced(false);
 			footer.draw(gc, viewer.getTextWidget(), null, 0, 0);
-			assertNotSame(cache, footerRenderCache(footer), "a renderer change invalidates cached text metrics");
-			cache = footerRenderCache(footer);
+			assertTrue(gc.getAdvanced(), "the first paint selects the renderer before measuring");
+			Object cache = footerRenderCache(footer);
+			assertNotNull(cache);
+			gc.setAdvanced(false);
+			footer.draw(gc, viewer.getTextWidget(), null, 0, 0);
+			assertTrue(gc.getAdvanced(), "the renderer is selected before measuring and replaying");
+			assertSame(cache, footerRenderCache(footer), "normalizing the input mode preserves cached metrics");
+			gc.setAdvanced(true);
 			footer.draw(gc, viewer.getTextWidget(), null, 0, 0);
 			assertSame(cache, footerRenderCache(footer), "an unchanged renderer reuses the cache");
 		} finally {

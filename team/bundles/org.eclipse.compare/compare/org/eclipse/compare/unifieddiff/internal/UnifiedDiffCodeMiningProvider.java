@@ -923,10 +923,8 @@ public class UnifiedDiffCodeMiningProvider extends AbstractCodeMiningProvider {
 			}
 			cachedFont = font;
 			WhitespaceConfig whitespace = readWhitespaceConfig(tabWidth);
-			// Translucent whitespace must not switch the renderer partway through a clipped replay.
-			if (whitespace != null && whitespace.alpha() < 255) {
-				gc.setAdvanced(true);
-			}
+			// Keep text metrics independent of whitespace visibility, alpha, and the damage clip.
+			gc.setAdvanced(true);
 			RenderKey key = new RenderKey(font, textWidget.getLineHeight(), textWidget.getLineSpacing(), c,
 					whitespace, gc.getAlpha(), gc.getAdvanced());
 			boolean validResources = renderCache != null && renderCache.hasValidResources()
@@ -1685,18 +1683,16 @@ public class UnifiedDiffCodeMiningProvider extends AbstractCodeMiningProvider {
 			return;
 		}
 		int savedAlpha = gc.getAlpha();
+		gc.setAlpha(whitespace.alpha());
 		boolean visible = !gc.getClipping().isEmpty();
 		if (visible) {
-			gc.setAlpha(whitespace.alpha());
 			gc.drawString(str, x, y, true);
 		}
 		if (onForeground != null) {
 			onForeground.accept(new ForegroundInfo(x - originX, y - originY, str, gc.getFont(), gc.getBackground(),
 					gc.getForeground(), whitespace.alpha()));
 		}
-		if (visible) {
-			gc.setAlpha(savedAlpha);
-		}
+		gc.setAlpha(savedAlpha);
 	}
 
 	private static String lineDelimiterMarker(WhitespaceConfig whitespace, boolean hasCarriageReturn,
@@ -1843,8 +1839,8 @@ public class UnifiedDiffCodeMiningProvider extends AbstractCodeMiningProvider {
 					int cellWidth = prefixWidth - prevPrefixWidth;
 					int indicatorX = x + prevPrefixWidth;
 					String indicator = displayed.substring(i, i + 1);
+					gc.setAlpha(whitespace.alpha());
 					if (originalClip != null) {
-						gc.setAlpha(whitespace.alpha());
 						org.eclipse.swt.graphics.Region indicatorClip = new org.eclipse.swt.graphics.Region(gc.getDevice());
 						try {
 							indicatorClip.add(indicatorX, clipping.y, cellWidth, clipping.height);
