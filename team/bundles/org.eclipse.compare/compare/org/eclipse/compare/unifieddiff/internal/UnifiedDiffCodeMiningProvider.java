@@ -741,12 +741,15 @@ public class UnifiedDiffCodeMiningProvider extends AbstractCodeMiningProvider {
 		private boolean disposed;
 		private long presentationGeneration;
 		private final ITextPresentationListener presentationListener = _ -> invalidatePresentation();
+		private boolean presentationListenerInstalled;
+		private Display presentationDisplay;
 
 		@Override
 		public synchronized int getRowHeight(StyledText textWidget) {
 			if (disposed) {
 				return 0;
 			}
+			installPresentationListener();
 			List<StyleRange> ranges = styleRanges(unifiedDiffLabel);
 			if (disposed) {
 				return 0;
@@ -775,9 +778,6 @@ public class UnifiedDiffCodeMiningProvider extends AbstractCodeMiningProvider {
 			this.detailedDiffRanges = computeDetailedDiffRanges(diff, this.rawLabel);
 			this.diff = diff;
 			((MouseClickConsumer) getAction()).setCodeMining(this);
-			if (viewer instanceof TextViewer textViewer) {
-				textViewer.addTextPresentationListener(presentationListener);
-			}
 		}
 
 		@Override
@@ -809,6 +809,7 @@ public class UnifiedDiffCodeMiningProvider extends AbstractCodeMiningProvider {
 		public synchronized String getLabel() {
 			StyledText textWidget = viewer != null ? viewer.getTextWidget() : null;
 			if (!disposed && Display.getCurrent() != null && textWidget != null && !textWidget.isDisposed()) {
+				installPresentationListener();
 				List<StyleRange> ranges = styleRanges(unifiedDiffLabel);
 				if (!disposed) {
 					return miningLayout.label(textWidget, layoutLabel, ranges, styledFonts);
@@ -826,14 +827,30 @@ public class UnifiedDiffCodeMiningProvider extends AbstractCodeMiningProvider {
 		public synchronized void dispose() {
 			disposed = true;
 			renderCache = null;
-			if (viewer instanceof TextViewer textViewer) {
-				textViewer.removeTextPresentationListener(presentationListener);
-			}
 			styleRanges = null;
 			lastRectangle = null;
 			cachedFont = null;
 			clearStyledFonts();
 			super.dispose();
+			if (presentationListenerInstalled && viewer instanceof TextViewer textViewer) {
+				presentationListenerInstalled = false;
+				Display display = presentationDisplay;
+				presentationDisplay = null;
+				if (Display.getCurrent() == display) {
+					textViewer.removeTextPresentationListener(presentationListener);
+				} else if (!display.isDisposed()) {
+					display.asyncExec(() -> textViewer.removeTextPresentationListener(presentationListener));
+				}
+			}
+		}
+
+		private void installPresentationListener() {
+			if (!disposed && !presentationListenerInstalled && Display.getCurrent() != null
+					&& viewer instanceof TextViewer textViewer) {
+				presentationDisplay = Display.getCurrent();
+				textViewer.addTextPresentationListener(presentationListener);
+				presentationListenerInstalled = true;
+			}
 		}
 
 		private void clearStyledFonts() {
@@ -892,6 +909,7 @@ public class UnifiedDiffCodeMiningProvider extends AbstractCodeMiningProvider {
 				lastRectangle = null;
 				return new Point(0, 0);
 			}
+			installPresentationListener();
 			gc.setBackground(this.deletionBackgroundColor);
 			Color c = textWidget.getForeground();
 			gc.setForeground(c);
@@ -908,7 +926,8 @@ public class UnifiedDiffCodeMiningProvider extends AbstractCodeMiningProvider {
 			RenderKey key = new RenderKey(font, textWidget.getLineHeight(), textWidget.getLineSpacing(), c,
 					whitespace, gc.getAlpha());
 			boolean validResources = renderCache != null && renderCache.hasValidResources()
-					&& validStyleResources(styleRanges);
+					&& validStyleResources(styleRanges)
+					&& styledFonts.values().stream().flatMap(styles -> styles.values().stream()).noneMatch(Font::isDisposed);
 			if (validResources && renderCache.key().equals(key)) {
 				return replay(gc, textWidget, renderCache, x, y);
 			}
@@ -957,6 +976,8 @@ public class UnifiedDiffCodeMiningProvider extends AbstractCodeMiningProvider {
 			// syntax-colored text transparently on top - same order as the header band
 			if (disposed || generation != presentationGeneration) {
 				gc.fillRectangle(0, y, textWidget.getBounds().width, result.y);
+				drawStyleRanges(gc, textWidget, List.of(), label, rawLabel, styledFonts, x, y, null,
+						key.whitespace(), trailingCarriageReturn, trailingLineFeed, lineHeight);
 				drawBandBorder(gc, this.borderColor, y, textWidget.getBounds().width, result.y, this.bandBorder);
 				return result;
 			}
@@ -970,7 +991,7 @@ public class UnifiedDiffCodeMiningProvider extends AbstractCodeMiningProvider {
 				gc.setFont(key.font());
 				drawStyleRanges(gc, textWidget, ranges, label, rawLabel, styledFonts, x, y,
 						command -> foregrounds.add(new ForegroundInfo(command.x(), command.y(), command.str(),
-								command.font(), command.background(), command.foreground(), gc.getAlpha(),
+								command.font(), command.background(), command.foreground(), command.alpha(),
 								command.clipWidth())),
 						key.whitespace(), trailingCarriageReturn, trailingLineFeed, lineHeight);
 			} finally {
@@ -1010,7 +1031,6 @@ public class UnifiedDiffCodeMiningProvider extends AbstractCodeMiningProvider {
 				}
 			}
 			org.eclipse.swt.graphics.Region savedClip = new org.eclipse.swt.graphics.Region(gc.getDevice());
-			org.eclipse.swt.graphics.Region cellClip = new org.eclipse.swt.graphics.Region(gc.getDevice());
 			gc.getClipping(savedClip);
 			try {
 				for (ForegroundInfo command : cache.foregrounds()) {
@@ -1024,19 +1044,22 @@ public class UnifiedDiffCodeMiningProvider extends AbstractCodeMiningProvider {
 					gc.setAlpha(command.alpha());
 					int drawX = x + command.x();
 					if (command.clipWidth() >= 0) {
-						cellClip.subtract(cellClip);
-						cellClip.add(drawX, clip.y, command.clipWidth(), clip.height);
-						cellClip.intersect(savedClip);
-						gc.setClipping(cellClip);
-					}
-					gc.drawString(command.str(), drawX, drawY, true);
-					if (command.clipWidth() >= 0) {
-						gc.setClipping(savedClip);
+						org.eclipse.swt.graphics.Region cellClip = new org.eclipse.swt.graphics.Region(gc.getDevice());
+						try {
+							cellClip.add(drawX, clip.y, command.clipWidth(), clip.height);
+							cellClip.intersect(savedClip);
+							gc.setClipping(cellClip);
+							gc.drawString(command.str(), drawX, drawY, true);
+						} finally {
+							gc.setClipping(savedClip);
+							cellClip.dispose();
+						}
+					} else {
+						gc.drawString(command.str(), drawX, drawY, true);
 					}
 				}
 			} finally {
 				gc.setClipping(savedClip);
-				cellClip.dispose();
 				savedClip.dispose();
 			}
 			gc.setAlpha(cache.key().alpha());
@@ -1658,13 +1681,18 @@ public class UnifiedDiffCodeMiningProvider extends AbstractCodeMiningProvider {
 			return;
 		}
 		int savedAlpha = gc.getAlpha();
-		gc.setAlpha(whitespace.alpha());
-		gc.drawString(str, x, y, true);
+		boolean visible = !gc.getClipping().isEmpty();
+		if (visible) {
+			gc.setAlpha(whitespace.alpha());
+			gc.drawString(str, x, y, true);
+		}
 		if (onForeground != null) {
 			onForeground.accept(new ForegroundInfo(x - originX, y - originY, str, gc.getFont(), gc.getBackground(),
 					gc.getForeground(), whitespace.alpha()));
 		}
-		gc.setAlpha(savedAlpha);
+		if (visible) {
+			gc.setAlpha(savedAlpha);
+		}
 	}
 
 	private static String lineDelimiterMarker(WhitespaceConfig whitespace, boolean hasCarriageReturn,
@@ -1756,7 +1784,7 @@ public class UnifiedDiffCodeMiningProvider extends AbstractCodeMiningProvider {
 			gc.drawString(text, cx, cy, true);
 			if (onForeground != null) {
 				onForeground.accept(new ForegroundInfo(cx - originX, cy - originY, text, gc.getFont(),
-						gc.getBackground(), gc.getForeground()));
+						gc.getBackground(), gc.getForeground(), gc.getAlpha()));
 			}
 			return;
 		}
@@ -1779,7 +1807,7 @@ public class UnifiedDiffCodeMiningProvider extends AbstractCodeMiningProvider {
 			gc.drawString(text, x, y, true);
 			if (onForeground != null) {
 				onForeground.accept(new ForegroundInfo(x - originX, y - originY, text, gc.getFont(), gc.getBackground(),
-						gc.getForeground()));
+						gc.getForeground(), gc.getAlpha()));
 			}
 			return;
 		}
@@ -1800,8 +1828,6 @@ public class UnifiedDiffCodeMiningProvider extends AbstractCodeMiningProvider {
 		Rectangle clipping = gc.getClipping();
 		org.eclipse.swt.graphics.Region originalClip = clipping.isEmpty() ? null
 				: new org.eclipse.swt.graphics.Region(gc.getDevice());
-		org.eclipse.swt.graphics.Region indicatorClip = clipping.isEmpty() ? null
-				: new org.eclipse.swt.graphics.Region(gc.getDevice());
 		if (originalClip != null) {
 			gc.getClipping(originalClip);
 		}
@@ -1813,14 +1839,18 @@ public class UnifiedDiffCodeMiningProvider extends AbstractCodeMiningProvider {
 					int cellWidth = prefixWidth - prevPrefixWidth;
 					int indicatorX = x + prevPrefixWidth;
 					String indicator = displayed.substring(i, i + 1);
-					gc.setAlpha(whitespace.alpha());
-					if (indicatorClip != null) {
-						indicatorClip.subtract(indicatorClip);
-						indicatorClip.add(indicatorX, clipping.y, cellWidth, clipping.height);
-						indicatorClip.intersect(originalClip);
-						gc.setClipping(indicatorClip);
-						gc.drawString(indicator, indicatorX, y, true);
-						gc.setClipping(originalClip);
+					if (originalClip != null) {
+						gc.setAlpha(whitespace.alpha());
+						org.eclipse.swt.graphics.Region indicatorClip = new org.eclipse.swt.graphics.Region(gc.getDevice());
+						try {
+							indicatorClip.add(indicatorX, clipping.y, cellWidth, clipping.height);
+							indicatorClip.intersect(originalClip);
+							gc.setClipping(indicatorClip);
+							gc.drawString(indicator, indicatorX, y, true);
+						} finally {
+							gc.setClipping(originalClip);
+							indicatorClip.dispose();
+						}
 					}
 					if (onForeground != null) {
 						onForeground.accept(new ForegroundInfo(indicatorX - originX, y - originY, indicator, gc.getFont(),
@@ -1833,7 +1863,6 @@ public class UnifiedDiffCodeMiningProvider extends AbstractCodeMiningProvider {
 			gc.setAlpha(savedAlpha);
 			if (originalClip != null) {
 				gc.setClipping(originalClip);
-				indicatorClip.dispose();
 				originalClip.dispose();
 			}
 		}
@@ -1958,6 +1987,7 @@ public class UnifiedDiffCodeMiningProvider extends AbstractCodeMiningProvider {
 		private List<StyleRange> styleRanges;
 		private Font cachedFont;
 		private WhitespaceConfig cachedWhitespace;
+		private int cachedAlpha = -1;
 		private int cachedRowHeight;
 		private final MiningLayout miningLayout = new MiningLayout();
 		private boolean disposed;
@@ -2066,6 +2096,7 @@ public class UnifiedDiffCodeMiningProvider extends AbstractCodeMiningProvider {
 			lastRectangle = null;
 			cachedFont = null;
 			cachedWhitespace = null;
+			cachedAlpha = -1;
 			clearStyledFonts();
 		}
 
@@ -2094,7 +2125,8 @@ public class UnifiedDiffCodeMiningProvider extends AbstractCodeMiningProvider {
 				cleanCachedData();
 			}
 			WhitespaceConfig whitespace = readWhitespaceConfig(tabWidth);
-			if (foregrounds != null && !Objects.equals(cachedWhitespace, whitespace)) {
+			int alpha = gc.getAlpha();
+			if (foregrounds != null && (cachedAlpha != alpha || !Objects.equals(cachedWhitespace, whitespace))) {
 				cleanCachedData();
 			}
 			cachedFont = font;
@@ -2108,6 +2140,7 @@ public class UnifiedDiffCodeMiningProvider extends AbstractCodeMiningProvider {
 				cachedFont = font;
 				cachedRowHeight = lineHeight + textWidget.getLineSpacing();
 			}
+			cachedAlpha = alpha;
 			if (lastRectangle != null && backgrounds != null && foregrounds != null) {
 				boolean fontIsDisposed = false;
 				// draw background
