@@ -72,6 +72,7 @@ import org.eclipse.swt.events.FocusEvent;
 import org.eclipse.swt.events.KeyAdapter;
 import org.eclipse.swt.events.KeyEvent;
 import org.eclipse.swt.events.MouseEvent;
+import org.eclipse.swt.events.PaintEvent;
 import org.eclipse.swt.events.PaintListener;
 import org.eclipse.swt.graphics.Color;
 import org.eclipse.swt.graphics.Font;
@@ -637,6 +638,16 @@ public class UnifiedDiffCodeMiningProvider extends AbstractCodeMiningProvider {
 				overlay.dispose();
 				return;
 			}
+			updateOverlayLineSpacing(overlay, rowHeight);
+			installWhitespacePainter(overlayViewer);
+			installOverlayLayout(overlay, st, rowHeight);
+			overlay.setFocus();
+			openOverlay(overlay, viewer);
+		}
+
+		private static void updateOverlayLineSpacing(StyledText overlay, int rowHeight) {
+			// Measure the glyph height without the previous row compensation.
+			overlay.setLineSpacingProvider(null);
 			overlay.setLineSpacing(0);
 			overlay.computeSize(SWT.DEFAULT, SWT.DEFAULT);
 			int[] lineSpacing = new int[overlay.getLineCount()];
@@ -644,26 +655,34 @@ public class UnifiedDiffCodeMiningProvider extends AbstractCodeMiningProvider {
 				lineSpacing[line] = Math.max(0, rowHeight - overlay.getLineHeight(overlay.getOffsetAtLine(line)));
 			}
 			overlay.setLineSpacingProvider(line -> line >= 0 && line < lineSpacing.length ? lineSpacing[line] : 0);
-			installWhitespacePainter(overlayViewer);
-			installOverlayLayout(overlay, st);
-			overlay.setFocus();
-			openOverlay(overlay, viewer);
 		}
 
-		private void installOverlayLayout(StyledText overlay, StyledText textWidget) {
-			PaintListener listener = _ -> {
-				if (overlay.isDisposed()) {
-					return;
-				}
-				if (!overlay.getFont().equals(textWidget.getFont())) {
-					overlay.setFont(textWidget.getFont());
-				}
-				if (overlay.getLineSpacing() != textWidget.getLineSpacing()) {
-					overlay.setLineSpacing(textWidget.getLineSpacing());
-				}
-				Rectangle bounds = mining.getLastRectangle();
-				if (bounds != null && !bounds.equals(overlay.getBounds())) {
-					overlay.setBounds(bounds);
+		private void installOverlayLayout(StyledText overlay, StyledText textWidget, int initialRowHeight) {
+			PaintListener listener = new PaintListener() {
+				private int rowHeight = initialRowHeight;
+
+				@Override
+				public void paintControl(PaintEvent event) {
+					if (overlay.isDisposed()) {
+						return;
+					}
+					boolean fontChanged = !overlay.getFont().equals(textWidget.getFont());
+					if (fontChanged) {
+						overlay.setFont(textWidget.getFont());
+					}
+					int currentRowHeight = mining.getRowHeight(textWidget);
+					if (currentRowHeight <= 0) {
+						overlay.dispose();
+						return;
+					}
+					if (fontChanged || currentRowHeight != rowHeight) {
+						updateOverlayLineSpacing(overlay, currentRowHeight);
+						rowHeight = currentRowHeight;
+					}
+					Rectangle bounds = mining.getLastRectangle();
+					if (bounds != null && !bounds.equals(overlay.getBounds())) {
+						overlay.setBounds(bounds);
+					}
 				}
 			};
 			textWidget.addPaintListener(listener);

@@ -1729,10 +1729,66 @@ public class UnifiedDiffCodeMiningProviderTest {
 		assertClickOverlayFollowsEditorFontAndMiningBounds(true);
 	}
 
+	@Test
+	public void testClickHeaderOverlayUpdatesEffectiveLineSpacing() throws Exception {
+		assertClickOverlayUpdatesEffectiveLineSpacing(false);
+	}
+
+	@Test
+	public void testClickFooterOverlayUpdatesEffectiveLineSpacing() throws Exception {
+		assertClickOverlayUpdatesEffectiveLineSpacing(true);
+	}
+
+	private void assertClickOverlayUpdatesEffectiveLineSpacing(boolean footer) throws Exception {
+		viewer.unconfigure();
+		viewer.configure(new SourceViewerConfiguration());
+		String oldLines = "old first\nold second\nold third";
+		String newLines = "new first\nnew second\nnew third";
+		switchToDocument(new Document(footer ? "common\n" + oldLines : oldLines + "\ncommon"));
+		assertTrue(open(footer ? "common\n" + newLines + "\n" : newLines + "\ncommon").isOK());
+		ICodeMining mining = footer ? footerMining() : headerMining();
+		StyledText textWidget = viewer.getTextWidget();
+		textWidget.setSize(600, 400);
+		int originalLineSpacing = textWidget.getLineSpacing();
+		Image image = new Image(display, 600, 400);
+		try {
+			textWidget.setLineSpacing(3);
+			draw(mining, image);
+			mining.getAction().accept(null);
+			StyledText overlay = (StyledText) textWidget.getChildren()[0];
+			assertTrue(overlay.getLineCount() > 1, "the fixture must exercise multiple overlay rows");
+			assertOverlayRowPositions(overlay, miningRowHeight(mining, textWidget));
+
+			for (int spacing : new int[] { 0, 5, 0 }) {
+				textWidget.setLineSpacing(spacing);
+				repaintMining(mining, image, 0, 0);
+				assertOverlayRowPositions(overlay, miningRowHeight(mining, textWidget));
+			}
+		} finally {
+			for (Control child : textWidget.getChildren()) {
+				child.dispose();
+			}
+			textWidget.setLineSpacing(originalLineSpacing);
+			mining.dispose();
+			image.dispose();
+		}
+	}
+
+	private static void assertOverlayRowPositions(StyledText overlay, int rowHeight) {
+		for (int line = 0; line < overlay.getLineCount(); line++) {
+			assertEquals(line * rowHeight, overlay.getLocationAtOffset(overlay.getOffsetAtLine(line)).y,
+					"overlay row " + line + " must stay aligned with the mining");
+		}
+		assertThat(overlay.getLinePixel(overlay.getLineCount())).as("all overlay rows fit in the mining bounds")
+				.isLessThanOrEqualTo(overlay.getBounds().height);
+	}
+
 	private void assertClickOverlayFollowsEditorFontAndMiningBounds(boolean footer) throws Exception {
-		switchToDocument(new Document(footer ? "line 0\nline 1 changed" : "line 0 changed\nline 1"));
+		switchToDocument(new Document(footer ? "common\nold first\nold second\nold third"
+				: "old first\nold second\nold third\ncommon"));
 		IStatus status = UnifiedDiffManager.open(viewer, document, model, null,
-				footer ? "line 0\nline 1\n" : "line 0\nline 1", MODE, null, null, null, null,
+				footer ? "common\nnew first\nnew second\nnew third\n"
+						: "new first\nnew second\nnew third\ncommon", MODE, null, null, null, null,
 				MergeViewerContentProvider.LEFT_CONTRIBUTOR, MergeViewerContentProvider.RIGHT_CONTRIBUTOR,
 				true, CONTEXT_LINES);
 		assertTrue(status.isOK(), "open() should succeed: " + status);
@@ -1766,7 +1822,7 @@ public class UnifiedDiffCodeMiningProviderTest {
 			textWidget.setLineSpacing(originalLineSpacing + 2);
 			Point largerExtent = repaintMining(mining, image, 10, 20);
 			assertEquals(largerFont, overlay.getFont(), "zooming in updates the open overlay font");
-			assertEquals(textWidget.getLineSpacing(), overlay.getLineSpacing());
+			assertOverlayRowPositions(overlay, miningRowHeight(mining, textWidget));
 			assertEquals(new Rectangle(10, 20, largerExtent.x, largerExtent.y), overlay.getBounds(),
 					"the overlay follows the repainted mining's size and position");
 			assertTrue(overlay.getBounds().height > originalBounds.height, "zooming in grows the overlay");
@@ -1775,7 +1831,7 @@ public class UnifiedDiffCodeMiningProviderTest {
 			textWidget.setLineSpacing(originalLineSpacing);
 			Point smallerExtent = repaintMining(mining, image, 5, 8);
 			assertEquals(smallerFont, overlay.getFont(), "zooming out updates the same overlay font");
-			assertEquals(textWidget.getLineSpacing(), overlay.getLineSpacing());
+			assertOverlayRowPositions(overlay, miningRowHeight(mining, textWidget));
 			assertEquals(new Rectangle(5, 8, smallerExtent.x, smallerExtent.y), overlay.getBounds());
 			assertTrue(smallerExtent.y < largerExtent.y, "zooming out shrinks the overlay");
 			assertEquals(originalText, overlay.getText());
