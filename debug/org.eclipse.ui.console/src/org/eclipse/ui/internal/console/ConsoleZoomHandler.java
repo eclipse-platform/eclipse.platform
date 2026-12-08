@@ -419,7 +419,7 @@ public class ConsoleZoomHandler extends AbstractHandler implements IExecutableEx
 			fd.setHeight(height);
 		}
 
-		fontsMap.compute(textConsole, (console, oldZoomFonts) -> {
+		fontsMap.compute(textConsole, (_, oldZoomFonts) -> {
 			Font newZoomFont = new Font(currentFont.getDevice(), fontData);
 			textConsole.setFont(newZoomFont);
 			List<Font> oldFonts = oldZoomFonts;
