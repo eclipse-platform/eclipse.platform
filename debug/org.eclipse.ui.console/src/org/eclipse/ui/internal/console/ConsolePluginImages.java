@@ -16,6 +16,7 @@ package org.eclipse.ui.internal.console;
 
 
 import java.net.MalformedURLException;
+import java.net.URISyntaxException;
 import java.net.URL;
 
 import org.eclipse.jface.resource.ImageDescriptor;
@@ -161,6 +162,12 @@ public class ConsolePluginImages {
 			throw new MalformedURLException();
 		}
 
-		return new URL(ICON_BASE_URL, iconPath);
+		try {
+			return ICON_BASE_URL.toURI().resolve(iconPath).toURL();
+		} catch (URISyntaxException e) {
+			MalformedURLException ex = new MalformedURLException(e.getMessage());
+			ex.initCause(e);
+			throw ex;
+		}
 	}
 }
