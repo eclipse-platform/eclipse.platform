@@ -315,7 +315,7 @@ public class TextConsoleViewer extends SourceViewer implements LineStyleListener
 			}
 		});
 
-		styledText.addVerifyListener(e -> {
+		styledText.addVerifyListener(_ -> {
 			// unlock the auto lock if user starts typing only if it was not manual lock
 			if (scrollLockStateProvider != null && !scrollLockStateProvider.getScrollLock()) {
 				setScrollLock(false);

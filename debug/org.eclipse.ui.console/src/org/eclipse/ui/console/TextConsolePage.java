@@ -87,10 +87,10 @@ public class TextConsolePage implements IPageBookViewPage, IPropertyChangeListen
 	protected ClearOutputAction fClearOutputAction;
 
 	// text selection listener, used to update selection dependent actions on selection changes
-	private final ISelectionChangedListener selectionChangedListener =  event -> updateSelectionDependentActions();
+	private final ISelectionChangedListener selectionChangedListener =  _ -> updateSelectionDependentActions();
 
 	// updates the find actions and the clear action if the document length is > 0
-	private final ITextListener textListener = event -> {
+	private final ITextListener textListener = _ -> {
 		Stream.of(ActionFactory.FIND.getId(), ITextEditorActionConstants.FIND_NEXT,
 				ITextEditorActionConstants.FIND_PREVIOUS)
 				.map(id -> fGlobalActions.get(id)).filter(Objects::nonNull).map(IUpdate.class::cast)
