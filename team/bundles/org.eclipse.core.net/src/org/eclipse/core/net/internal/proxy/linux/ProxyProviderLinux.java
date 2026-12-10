@@ -1,5 +1,5 @@
 /*******************************************************************************
- * Copyright (c) 2021 Red Hat Inc. and others
+ * Copyright (c) 2021, 2026 Red Hat Inc. and others
  *
  * This program and the accompanying materials
  * are made available under the terms of the Eclipse Public License 2.0
@@ -14,8 +14,16 @@
 package org.eclipse.core.net.internal.proxy.linux;
 
 import java.io.IOException;
+import java.lang.foreign.Arena;
+import java.lang.foreign.FunctionDescriptor;
+import java.lang.foreign.Linker;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.SymbolLookup;
+import java.lang.foreign.ValueLayout;
+import java.lang.invoke.MethodHandle;
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Properties;
@@ -27,13 +35,8 @@ import org.eclipse.core.internal.net.ProxyData;
 import org.eclipse.core.internal.net.StringUtil;
 import org.eclipse.core.net.proxy.IProxyData;
 
-import com.sun.jna.Library;
-import com.sun.jna.Native;
-import com.sun.jna.Pointer;
-import com.sun.jna.ptr.PointerByReference;
-
 /**
- * JNA version of org.eclipse.core.internal.net.UnixProxyProvider
+ * Linux version of org.eclipse.core.internal.net.UnixProxyProvider
  *
  * @author jjohnstn
  *
@@ -42,17 +45,19 @@ public class ProxyProviderLinux extends AbstractProxyProvider {
 
 	private static LibGio fLibGio;
 
-	private static Pointer proxySettings = Pointer.NULL;
-	private static Pointer httpProxySettings = Pointer.NULL;
-	private static Pointer httpsProxySettings = Pointer.NULL;
-	private static Pointer socksProxySettings = Pointer.NULL;
-	private static Pointer ftpProxySettings = Pointer.NULL;
+	private static MemorySegment proxySettings = MemorySegment.NULL;
+	private static MemorySegment httpProxySettings = MemorySegment.NULL;
+	private static MemorySegment httpsProxySettings = MemorySegment.NULL;
+	private static MemorySegment socksProxySettings = MemorySegment.NULL;
+	private static MemorySegment ftpProxySettings = MemorySegment.NULL;
 
 	private static final String ENABLE_GNOME = Activator.ID + ".enableGnome"; //$NON-NLS-1$
 
-	private static final String LIBRARY_NAME = "gio-2.0"; //$NON-NLS-1$
+	// the unversioned name only exists with the development packages installed
+	private static final String LIBRARY_NAME = "libgio-2.0.so.0"; //$NON-NLS-1$
 
-	private static boolean isGnomeLibLoaded = false;
+	// volatile: a thread seeing true also sees the settings assigned before it
+	private static volatile boolean isGnomeLibLoaded = false;
 
 	static {
 		String value = System.getProperty(ENABLE_GNOME);
@@ -133,19 +138,13 @@ public class ProxyProviderLinux extends AbstractProxyProvider {
 		}
 
 		if (isGnomeLibLoaded) {
-			try {
-				npHosts = getGSettingsNonProxyHosts();
-				if (npHosts != null && npHosts.length > 0) {
-					if (Policy.DEBUG_SYSTEM_PROVIDERS) {
-						Policy.debug("Got Gnome no_proxy"); //$NON-NLS-1$
-						debugPrint(npHosts);
-					}
-					return npHosts;
+			npHosts = getGSettingsNonProxyHosts();
+			if (npHosts != null && npHosts.length > 0) {
+				if (Policy.DEBUG_SYSTEM_PROVIDERS) {
+					Policy.debug("Got Gnome no_proxy"); //$NON-NLS-1$
+					debugPrint(npHosts);
 				}
-			} catch (UnsatisfiedLinkError e) {
-				// The library should be loaded, so this is a real exception
-				Activator.logError(
-						"Problem during accessing Gnome library", e); //$NON-NLS-1$
+				return npHosts;
 			}
 		}
 
@@ -211,20 +210,14 @@ public class ProxyProviderLinux extends AbstractProxyProvider {
 		}
 
 		if (isGnomeLibLoaded) {
-			try {
-				// Then ask Gnome
-				pd = getGSettingsProxyInfo(protocol);
-				if (pd != null) {
-					if (Policy.DEBUG_SYSTEM_PROVIDERS) {
-						Policy.debug("Got Gnome proxy: " + pd); //$NON-NLS-1$
-					}
-					pd.setSource("LINUX_GNOME"); //$NON-NLS-1$
-					return pd;
+			// Then ask Gnome
+			pd = getGSettingsProxyInfo(protocol);
+			if (pd != null) {
+				if (Policy.DEBUG_SYSTEM_PROVIDERS) {
+					Policy.debug("Got Gnome proxy: " + pd); //$NON-NLS-1$
 				}
-			} catch (UnsatisfiedLinkError e) {
-				// The library should be loaded, so this is a real exception
-				Activator.logError(
-						"Problem during accessing Gnome library", e); //$NON-NLS-1$
+				pd.setSource("LINUX_GNOME"); //$NON-NLS-1$
+				return pd;
 			}
 		}
 
@@ -266,34 +259,128 @@ public class ProxyProviderLinux extends AbstractProxyProvider {
 		}
 	}
 
-	private interface LibGio extends Library {
-		Pointer g_settings_new(String schema);
-		boolean g_settings_get_boolean(Pointer settings, String key);
-		Pointer g_settings_get_string(Pointer settings, String key);
-		int g_settings_get_int(Pointer settings, String key);
-		PointerByReference g_settings_get_strv(Pointer Settings, String key);
-		void g_strfreev(PointerByReference p);
-		void g_free(Pointer p);
+	/** Bindings of the GLib and GIO functions used to read the GNOME settings. */
+	private static final class LibGio {
+		private final MethodHandle settingsNew;
+		private final MethodHandle settingsGetBoolean;
+		private final MethodHandle settingsGetString;
+		private final MethodHandle settingsGetInt;
+		private final MethodHandle settingsGetStrv;
+		private final MethodHandle strfreev;
+		private final MethodHandle free;
+
+		LibGio() {
+			SymbolLookup lookup = SymbolLookup.libraryLookup(LIBRARY_NAME, Arena.global());
+			ValueLayout pointer = ValueLayout.ADDRESS;
+			ValueLayout integer = ValueLayout.JAVA_INT;
+			settingsNew = bind(lookup, "g_settings_new", FunctionDescriptor.of(pointer, pointer)); //$NON-NLS-1$
+			settingsGetBoolean = bind(lookup, "g_settings_get_boolean", FunctionDescriptor.of(integer, pointer, pointer)); //$NON-NLS-1$
+			settingsGetString = bind(lookup, "g_settings_get_string", FunctionDescriptor.of(pointer, pointer, pointer)); //$NON-NLS-1$
+			settingsGetInt = bind(lookup, "g_settings_get_int", FunctionDescriptor.of(integer, pointer, pointer)); //$NON-NLS-1$
+			settingsGetStrv = bind(lookup, "g_settings_get_strv", FunctionDescriptor.of(pointer, pointer, pointer)); //$NON-NLS-1$
+			strfreev = bind(lookup, "g_strfreev", FunctionDescriptor.ofVoid(pointer)); //$NON-NLS-1$
+			free = bind(lookup, "g_free", FunctionDescriptor.ofVoid(pointer)); //$NON-NLS-1$
+		}
+
+		private static MethodHandle bind(SymbolLookup lookup, String name, FunctionDescriptor descriptor) {
+			return Linker.nativeLinker().downcallHandle(lookup.findOrThrow(name), descriptor);
+		}
+
+		MemorySegment newSettings(String schema) {
+			try (Arena arena = Arena.ofConfined()) {
+				return (MemorySegment) settingsNew.invokeExact(arena.allocateFrom(schema));
+			} catch (Throwable e) {
+				throw failure(e);
+			}
+		}
+
+		boolean getBoolean(MemorySegment settings, String key) {
+			try (Arena arena = Arena.ofConfined()) {
+				return (int) settingsGetBoolean.invokeExact(settings, arena.allocateFrom(key)) != 0;
+			} catch (Throwable e) {
+				throw failure(e);
+			}
+		}
+
+		int getInt(MemorySegment settings, String key) {
+			try (Arena arena = Arena.ofConfined()) {
+				return (int) settingsGetInt.invokeExact(settings, arena.allocateFrom(key));
+			} catch (Throwable e) {
+				throw failure(e);
+			}
+		}
+
+		String getString(MemorySegment settings, String key) {
+			try (Arena arena = Arena.ofConfined()) {
+				MemorySegment value = (MemorySegment) settingsGetString.invokeExact(settings, arena.allocateFrom(key));
+				try {
+					return toString(value);
+				} finally {
+					free.invokeExact(value);
+				}
+			} catch (Throwable e) {
+				throw failure(e);
+			}
+		}
+
+		String[] getStringArray(MemorySegment settings, String key) {
+			try (Arena arena = Arena.ofConfined()) {
+				MemorySegment array = (MemorySegment) settingsGetStrv.invokeExact(settings, arena.allocateFrom(key));
+				try {
+					MemorySegment entries = array.reinterpret(Long.MAX_VALUE);
+					List<String> values = new ArrayList<>();
+					for (int i = 0;; i++) {
+						MemorySegment entry = entries.getAtIndex(ValueLayout.ADDRESS, i);
+						if (MemorySegment.NULL.equals(entry)) {
+							return values.toArray(String[]::new);
+						}
+						values.add(toString(entry));
+					}
+				} finally {
+					strfreev.invokeExact(array);
+				}
+			} catch (Throwable e) {
+				throw failure(e);
+			}
+		}
+
+		private static String toString(MemorySegment value) {
+			return value.reinterpret(Long.MAX_VALUE).getString(0);
+		}
+
+		private static RuntimeException failure(Throwable e) {
+			if (e instanceof Error error) {
+				throw error;
+			}
+			return new IllegalStateException(e);
+		}
 	}
 
-	private static void initializeSettings() {
+	private static synchronized void initializeSettings() {
+		if (isGnomeLibLoaded) {
+			return;
+		}
 		try {
-			fLibGio = Native.load(LIBRARY_NAME, LibGio.class);
-			proxySettings = fLibGio.g_settings_new ("org.gnome.system.proxy"); //$NON-NLS-1$
-			httpProxySettings = fLibGio.g_settings_new ("org.gnome.system.proxy.http"); //$NON-NLS-1$
-			httpsProxySettings = fLibGio.g_settings_new ("org.gnome.system.proxy.https"); //$NON-NLS-1$
-			socksProxySettings = fLibGio.g_settings_new ("org.gnome.system.proxy.socks"); //$NON-NLS-1$
-			ftpProxySettings = fLibGio.g_settings_new ("org.gnome.system.proxy.ftp"); //$NON-NLS-1$
-			isGnomeLibLoaded= true;
+			LibGio libGio = new LibGio();
+			MemorySegment proxy = libGio.newSettings("org.gnome.system.proxy"); //$NON-NLS-1$
+			MemorySegment http = libGio.newSettings("org.gnome.system.proxy.http"); //$NON-NLS-1$
+			MemorySegment https = libGio.newSettings("org.gnome.system.proxy.https"); //$NON-NLS-1$
+			MemorySegment socks = libGio.newSettings("org.gnome.system.proxy.socks"); //$NON-NLS-1$
+			MemorySegment ftp = libGio.newSettings("org.gnome.system.proxy.ftp"); //$NON-NLS-1$
+			fLibGio = libGio;
+			proxySettings = proxy;
+			httpProxySettings = http;
+			httpsProxySettings = https;
+			socksProxySettings = socks;
+			ftpProxySettings = ftp;
+			isGnomeLibLoaded = true;
 			if (Policy.DEBUG_SYSTEM_PROVIDERS) {
-				Policy.debug("Loaded " + //$NON-NLS-1$
-						System.mapLibraryName(LIBRARY_NAME) + " library"); //$NON-NLS-1$
+				Policy.debug("Loaded " + LIBRARY_NAME + " library"); //$NON-NLS-1$ //$NON-NLS-2$
 			}
-		} catch (UnsatisfiedLinkError e) {
-			isGnomeLibLoaded= false;
+		} catch (RuntimeException e) {
+			// includes IllegalCallerException when native access is denied
 			if (Policy.DEBUG_SYSTEM_PROVIDERS) {
-				Policy.debug("Could not load library: " //$NON-NLS-1$
-						+ System.mapLibraryName(LIBRARY_NAME));
+				Policy.debug("Could not load library " + LIBRARY_NAME + ": " + e); //$NON-NLS-1$ //$NON-NLS-2$
 			}
 		}
 	}
@@ -304,38 +391,38 @@ public class ProxyProviderLinux extends AbstractProxyProvider {
 			return null;
 		}
 
-		if (proxySettings == Pointer.NULL) {
+		if (!isGnomeLibLoaded) {
 			initializeSettings();
+			if (!isGnomeLibLoaded) {
+				return null;
+			}
 		}
 
 		// Everything else applies only if the system proxy mode is manual
 		// Auto-configuration is not supported
-		Pointer mode = fLibGio.g_settings_get_string(proxySettings, "mode"); //$NON-NLS-1$
-		if (!mode.getString(0).equalsIgnoreCase("manual")) { //$NON-NLS-1$
-			fLibGio.g_free(mode);
+		if (!fLibGio.getString(proxySettings, "mode").equalsIgnoreCase("manual")) { //$NON-NLS-1$ //$NON-NLS-2$
 			return null;
 		}
-		fLibGio.g_free(mode);
 
-		Pointer host;
+		String host;
 		int port;
 
 		switch (protocol.toLowerCase()) {
 		case "http": //$NON-NLS-1$
-			host = fLibGio.g_settings_get_string(httpProxySettings, "host"); //$NON-NLS-1$
-			port = fLibGio.g_settings_get_int(httpProxySettings, "port"); //$NON-NLS-1$
+			host = fLibGio.getString(httpProxySettings, "host"); //$NON-NLS-1$
+			port = fLibGio.getInt(httpProxySettings, "port"); //$NON-NLS-1$
 			break;
 		case "https": //$NON-NLS-1$
-			host = fLibGio.g_settings_get_string(httpsProxySettings, "host"); //$NON-NLS-1$
-			port = fLibGio.g_settings_get_int(httpsProxySettings, "port"); //$NON-NLS-1$
+			host = fLibGio.getString(httpsProxySettings, "host"); //$NON-NLS-1$
+			port = fLibGio.getInt(httpsProxySettings, "port"); //$NON-NLS-1$
 			break;
 		case "ftp": //$NON-NLS-1$
-			host = fLibGio.g_settings_get_string(ftpProxySettings, "host"); //$NON-NLS-1$
-			port = fLibGio.g_settings_get_int(ftpProxySettings, "port"); //$NON-NLS-1$
+			host = fLibGio.getString(ftpProxySettings, "host"); //$NON-NLS-1$
+			port = fLibGio.getInt(ftpProxySettings, "port"); //$NON-NLS-1$
 			break;
 		case "socks": //$NON-NLS-1$
-			host = fLibGio.g_settings_get_string(socksProxySettings, "host"); //$NON-NLS-1$
-			port = fLibGio.g_settings_get_int(socksProxySettings, "port"); //$NON-NLS-1$
+			host = fLibGio.getString(socksProxySettings, "host"); //$NON-NLS-1$
+			port = fLibGio.getInt(socksProxySettings, "port"); //$NON-NLS-1$
 			break;
 		default:
 			// Unknown/invalid proxy type
@@ -343,8 +430,7 @@ public class ProxyProviderLinux extends AbstractProxyProvider {
 		}
 
 		ProxyData proxyData = new ProxyData(protocol);
-		proxyData.setHost(host.getString(0));
-		fLibGio.g_free(host);
+		proxyData.setHost(host);
 		proxyData.setPort(port);
 
 		// Each proxy type is enabled only if the "host" key is non-empty and its "port" key is non-0
@@ -354,15 +440,10 @@ public class ProxyProviderLinux extends AbstractProxyProvider {
 
 		if (protocol.equalsIgnoreCase("http")) { //$NON-NLS-1$
 			// Authentication applies only to http proxies
-			boolean reqAuth = fLibGio.g_settings_get_boolean(httpProxySettings, "use-authentication"); //$NON-NLS-1$
+			boolean reqAuth = fLibGio.getBoolean(httpProxySettings, "use-authentication"); //$NON-NLS-1$
 			if (reqAuth) {
-				Pointer user = fLibGio.g_settings_get_string(httpProxySettings,	"authentication-user"); //$NON-NLS-1$
-				proxyData.setUserid(user.getString(0));
-				fLibGio.g_free(user);
-
-				Pointer password = fLibGio.g_settings_get_string(httpProxySettings,	"authentication-password"); //$NON-NLS-1$
-				proxyData.setPassword(password.getString(0));
-				fLibGio.g_free(password);
+				proxyData.setUserid(fLibGio.getString(httpProxySettings, "authentication-user")); //$NON-NLS-1$
+				proxyData.setPassword(fLibGio.getString(httpProxySettings, "authentication-password")); //$NON-NLS-1$
 			}
 		}
 
@@ -370,26 +451,20 @@ public class ProxyProviderLinux extends AbstractProxyProvider {
 	}
 
 	protected static String[] getGSettingsNonProxyHosts() {
-		if (proxySettings == Pointer.NULL) {
+		if (!isGnomeLibLoaded) {
 			initializeSettings();
+			if (!isGnomeLibLoaded) {
+				return null;
+			}
 		}
 
 		// Everything else applies only if the system proxy mode is manual
 		// Auto-configuration is not supported
-		Pointer mode = fLibGio.g_settings_get_string(proxySettings, "mode"); //$NON-NLS-1$
-		if (!mode.getString(0).equalsIgnoreCase("manual")) { //$NON-NLS-1$
-			fLibGio.g_free(mode);
+		if (!fLibGio.getString(proxySettings, "mode").equalsIgnoreCase("manual")) { //$NON-NLS-1$ //$NON-NLS-2$
 			return null;
 		}
-		fLibGio.g_free(mode);
 
-		PointerByReference npHostsArray = fLibGio.g_settings_get_strv(proxySettings, "ignore-hosts"); //$NON-NLS-1$
-		String[] npHosts = npHostsArray.getPointer().getStringArray(0);
-
-		fLibGio.g_strfreev(npHostsArray);
-
-		return npHosts;
+		return fLibGio.getStringArray(proxySettings, "ignore-hosts"); //$NON-NLS-1$
 	}
 
 }
-
