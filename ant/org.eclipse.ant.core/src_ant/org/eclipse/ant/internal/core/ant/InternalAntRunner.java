@@ -356,9 +356,7 @@ public class InternalAntRunner {
 			throw new BuildException(MessageFormat.format(InternalAntMessages.InternalAntRunner_Buildfile_is_not_a_file, buildFile.getAbsolutePath()));
 		}
 
-		ProjectHelper helper = ProjectHelper.getProjectHelper();
-		project.addReference("ant.projectHelper", helper); //$NON-NLS-1$
-		helper.parse(project, buildFile);
+		ProjectHelper.configureProject(project, buildFile);
 	}
 
 	/**
