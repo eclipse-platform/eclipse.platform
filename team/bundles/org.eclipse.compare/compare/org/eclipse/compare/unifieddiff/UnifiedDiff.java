@@ -20,8 +20,10 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
 
+import org.eclipse.compare.ICompareFilter;
 import org.eclipse.compare.contentmergeviewer.IIgnoreWhitespaceContributor;
 import org.eclipse.compare.contentmergeviewer.ITokenComparator;
+import org.eclipse.compare.internal.MergeViewerContentProvider;
 import org.eclipse.compare.unifieddiff.internal.ToolbarActionPresentations;
 import org.eclipse.compare.unifieddiff.internal.UnifiedDiffManager;
 import org.eclipse.core.runtime.IStatus;
@@ -53,6 +55,24 @@ public final class UnifiedDiff {
 	 */
 	public static Builder create(ITextEditor editor, String source, UnifiedDiffMode mode) {
 		return new Builder(editor, source, mode);
+	}
+
+	/**
+	 * Removes the unified diff display from the given editor without changing its
+	 * document or computing another diff. Clears diff annotations and code minings,
+	 * disposes diff toolbars and listeners, removes diff folds, restores the editor's
+	 * navigation actions, and prevents a pending diff computation from restoring the display.
+	 * Annotations unrelated to the diff are preserved.
+	 * <p>
+	 * Must be called on the editor's UI thread. Has no effect when the editor has no
+	 * unified diff or no live text viewer. A new diff can be opened afterwards.
+	 *
+	 * @param editor the text editor whose unified diff display is removed
+	 * @throws NullPointerException if the editor is <code>null</code>
+	 * @since 3.13
+	 */
+	public static void dispose(ITextEditor editor) {
+		UnifiedDiffManager.dispose(Objects.requireNonNull(editor, "Editor cannot be null")); //$NON-NLS-1$
 	}
 
 	/**
@@ -101,7 +121,11 @@ public final class UnifiedDiff {
 		private List<Action> additionalActions;
 		private TokenComparatorFactory tokenComparatorFactory;
 		private IgnoreWhitespaceContributorFactory ignoreWhitespaceContributorFactory;
+		private ICompareFilter[] compareFilters;
+		private char editorContributor = MergeViewerContentProvider.LEFT_CONTRIBUTOR;
+		private char sourceContributor = MergeViewerContentProvider.RIGHT_CONTRIBUTOR;
 		private int foldContextLines = -1;
+		private UnifiedDiffEventListener eventListener;
 		private final Map<ToolbarAction, String> toolbarActionTexts = new EnumMap<>(ToolbarAction.class);
 		private final Map<ToolbarAction, ImageDescriptor> toolbarActionImages = new EnumMap<>(ToolbarAction.class);
 
@@ -128,6 +152,18 @@ public final class UnifiedDiff {
 
 		public Builder ignoreWhiteSpace(boolean value) {
 			ignoreWhiteSpace = value;
+			return this;
+		}
+
+		public Builder compareFilters(ICompareFilter[] filters) {
+			return compareFilters(filters, MergeViewerContentProvider.LEFT_CONTRIBUTOR,
+					MergeViewerContentProvider.RIGHT_CONTRIBUTOR);
+		}
+
+		public Builder compareFilters(ICompareFilter[] filters, char editorSide, char sourceSide) {
+			this.compareFilters = filters;
+			this.editorContributor = editorSide;
+			this.sourceContributor = sourceSide;
 			return this;
 		}
 
@@ -160,6 +196,19 @@ public final class UnifiedDiff {
 		}
 
 		/**
+		 * Sets the listener notified when a diff hunk is resolved or an all-diffs
+		 * toolbar action completes. The listener is invoked on the UI thread once
+		 * per resolved hunk, or once for an all-diffs action.
+		 *
+		 * @param listener the listener, or <code>null</code> to receive no events
+		 * @return this builder
+		 */
+		public Builder eventListener(UnifiedDiffEventListener listener) {
+			this.eventListener = listener;
+			return this;
+		}
+
+		/**
 		 * Collapses unchanged regions between diffs, keeping the given number of
 		 * context lines (at least one) around each change. A negative value disables
 		 * folding.
@@ -175,8 +224,9 @@ public final class UnifiedDiff {
 
 		public IStatus open() {
 			return UnifiedDiffManager.open(editor, source, mode, additionalActions, tokenComparatorFactory,
-					ignoreWhitespaceContributorFactory, ignoreWhiteSpace, foldContextLines,
-					new ToolbarActionPresentations(toolbarActionTexts, toolbarActionImages));
+					ignoreWhitespaceContributorFactory, compareFilters, editorContributor, sourceContributor,
+					ignoreWhiteSpace, foldContextLines,
+					new ToolbarActionPresentations(toolbarActionTexts, toolbarActionImages), eventListener);
 		}
 	}
 }

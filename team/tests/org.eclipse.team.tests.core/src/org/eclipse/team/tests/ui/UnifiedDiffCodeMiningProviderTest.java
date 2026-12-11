@@ -16,11 +16,16 @@ package org.eclipse.team.tests.ui;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -31,22 +36,30 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
+import org.eclipse.compare.internal.MergeViewerContentProvider;
 import org.eclipse.compare.unifieddiff.UnifiedDiffMode;
+import org.eclipse.compare.unifieddiff.internal.HideAllDiffsRunnable;
 import org.eclipse.compare.unifieddiff.internal.UnifiedDiffCodeMiningProvider;
 import org.eclipse.compare.unifieddiff.internal.UnifiedDiffCodeMiningProvider.FoldedRegionCodeMining;
 import org.eclipse.compare.unifieddiff.internal.UnifiedDiffCodeMiningProvider.UnifiedDiffFooterCodeMining;
 import org.eclipse.compare.unifieddiff.internal.UnifiedDiffCodeMiningProvider.UnifiedDiffLineHeaderCodeMining;
 import org.eclipse.compare.unifieddiff.internal.UnifiedDiffManager;
 import org.eclipse.compare.unifieddiff.internal.UnifiedDiffManager.UnifiedDiff;
+import org.eclipse.core.runtime.ILogListener;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.NullProgressMonitor;
+import org.eclipse.core.runtime.Platform;
+import org.eclipse.jface.internal.text.codemining.CodeMiningLineHeaderAnnotation;
+import org.eclipse.jface.preference.IPreferenceStore;
 import org.eclipse.jface.text.BadLocationException;
 import org.eclipse.jface.text.Document;
 import org.eclipse.jface.text.IDocument;
+import org.eclipse.jface.text.IRegion;
 import org.eclipse.jface.text.ITextViewer;
 import org.eclipse.jface.text.Position;
 import org.eclipse.jface.text.TextAttribute;
+import org.eclipse.jface.text.WhitespaceCharacterPainter;
 import org.eclipse.jface.text.codemining.ICodeMining;
 import org.eclipse.jface.text.codemining.ICodeMiningProvider;
 import org.eclipse.jface.text.presentation.IPresentationReconciler;
@@ -68,16 +81,25 @@ import org.eclipse.jface.text.source.projection.ProjectionAnnotation;
 import org.eclipse.jface.text.source.projection.ProjectionAnnotationModel;
 import org.eclipse.jface.text.source.projection.ProjectionViewer;
 import org.eclipse.swt.SWT;
+import org.eclipse.swt.custom.StyleRange;
+import org.eclipse.swt.custom.StyledText;
 import org.eclipse.swt.graphics.Color;
 import org.eclipse.swt.graphics.Font;
 import org.eclipse.swt.graphics.FontData;
 import org.eclipse.swt.graphics.GC;
 import org.eclipse.swt.graphics.Image;
 import org.eclipse.swt.graphics.ImageData;
+import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.graphics.RGB;
+import org.eclipse.swt.graphics.TextLayout;
+import org.eclipse.swt.graphics.Rectangle;
+import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
+import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.text.undo.DocumentUndoManagerRegistry;
+import org.eclipse.ui.editors.text.EditorsUI;
+import org.eclipse.ui.texteditor.AbstractTextEditor;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -93,6 +115,8 @@ public class UnifiedDiffCodeMiningProviderTest {
 	private static final UnifiedDiffMode MODE = UnifiedDiffMode.OVERLAY_READ_ONLY_MODE;
 	private static final int CONTEXT_LINES = 3;
 	private static final int TIMEOUT_SECONDS = 10;
+	private static final String SYNTAX_LEFT = "old replacement\ncommon a\ncommon b\nold deletion\ncommon c\ncommon d\nold final\n";
+	private static final String SYNTAX_RIGHT = "new replacement extended\ncommon a\nnew addition\ncommon b\ncommon c\ncommon d\nnew final\n";
 
 	private Display display;
 	private Shell shell;
@@ -393,7 +417,8 @@ public class UnifiedDiffCodeMiningProviderTest {
 		switchToDocument(new Document("line 0\nline 1 changed"));
 
 		IStatus status = UnifiedDiffManager.open(viewer, document, model, null, "line 0\nline 1\n", MODE, null, null,
-				null, true, CONTEXT_LINES);
+				null, null, MergeViewerContentProvider.LEFT_CONTRIBUTOR,
+				MergeViewerContentProvider.RIGHT_CONTRIBUTOR, true, CONTEXT_LINES);
 		assertTrue(status.isOK(), "open() should succeed: " + status);
 
 		List<ICodeMining> minings = provide();
@@ -405,6 +430,328 @@ public class UnifiedDiffCodeMiningProviderTest {
 		}
 		assertThat(footers).as("a footer mining is used for the diff at the end of a document without trailing newline")
 				.isNotEmpty();
+	}
+
+	/** A mining omits only the edge directly adjoining its painted annotation. */
+	@Test
+	public void testMiningAndAnnotationShareSingleBorder() throws Exception {
+		String label = "mining";
+		IDocument rightDocument = new Document(label);
+		List<UnifiedDiff> container = new ArrayList<>();
+		UnifiedDiff overlayReplacement = new UnifiedDiff(document, 0, 1, "x", rightDocument, 0, label.length(), label,
+				container, MODE);
+		UnifiedDiff replaceReplacement = new UnifiedDiff(document, 0, 1, label, rightDocument, 0, 1, "x", container,
+				UnifiedDiffMode.REPLACE_MODE);
+		UnifiedDiff overlayInsertion = new UnifiedDiff(document, 0, 0, "", rightDocument, 0, label.length(), label,
+				container, MODE);
+		container.addAll(List.of(overlayReplacement, replaceReplacement, overlayInsertion));
+
+		Color deletionColor = new Color(display, 11, 22, 33);
+		Color detailedDiffColor = new Color(display, 44, 55, 66);
+		Color borderColor = new Color(display, 77, 88, 99);
+		UnifiedDiffLineHeaderCodeMining overlayHeader = new UnifiedDiffLineHeaderCodeMining(new Position(0, 1),
+				provider, overlayReplacement, 4, deletionColor, detailedDiffColor, borderColor, viewer);
+		UnifiedDiffLineHeaderCodeMining replaceHeader = new UnifiedDiffLineHeaderCodeMining(new Position(0, 1),
+				provider, replaceReplacement, 4, deletionColor, detailedDiffColor, borderColor, viewer);
+		UnifiedDiffLineHeaderCodeMining insertionHeader = new UnifiedDiffLineHeaderCodeMining(new Position(0, 1),
+				provider, overlayInsertion, 4, deletionColor, detailedDiffColor, borderColor, viewer);
+		viewer.getTextWidget().setSize(400, 300);
+		Image image = new Image(display, 400, 300);
+		GC gc = new GC(image);
+		try {
+			Point overlayExtent = overlayHeader.draw(gc, viewer.getTextWidget(), null, 0, 0);
+			int replaceY = overlayExtent.y + 10;
+			Point replaceExtent = replaceHeader.draw(gc, viewer.getTextWidget(), null, 0, replaceY);
+			int insertionY = replaceY + replaceExtent.y + 10;
+			Point insertionExtent = insertionHeader.draw(gc, viewer.getTextWidget(), null, 0, insertionY);
+			int zoom = display.getPrimaryMonitor().getZoom();
+			ImageData data = image.getImageData(zoom);
+			int pixelX = 300 * zoom / 100;
+
+			assertPixelColor(data, pixelX, 0, deletionColor.getRGB(), "overlay mining omits its top border");
+			assertPixelColor(data, pixelX, (overlayExtent.y - 1) * zoom / 100, borderColor.getRGB(),
+					"overlay outer bottom edge");
+			assertPixelColor(data, pixelX, replaceY * zoom / 100, borderColor.getRGB(), "replace outer top edge");
+			assertPixelColor(data, pixelX, (replaceY + replaceExtent.y - 1) * zoom / 100, deletionColor.getRGB(),
+					"replace mining omits its bottom border");
+			assertPixelColor(data, pixelX, insertionY * zoom / 100, borderColor.getRGB(),
+					"standalone insertion top edge");
+			assertPixelColor(data, pixelX, (insertionY + insertionExtent.y - 1) * zoom / 100, borderColor.getRGB(),
+					"standalone insertion bottom edge");
+		} finally {
+			gc.dispose();
+			image.dispose();
+			overlayHeader.dispose();
+			replaceHeader.dispose();
+			insertionHeader.dispose();
+			deletionColor.dispose();
+			detailedDiffColor.dispose();
+			borderColor.dispose();
+		}
+	}
+
+	private static void assertPixelColor(ImageData data, int x, int y, RGB expected, String description) {
+		String context = description + ": pixel=(" + x + ", " + y + "), image=" + data.width + "x" + data.height;
+		assertTrue(x >= 0 && x < data.width && y >= 0 && y < data.height,
+				context + ": sample must be inside the image");
+		RGB actual = data.palette.getRGB(data.getPixel(x, y));
+		assertTrue(Math.abs(actual.red - expected.red) <= 2 && Math.abs(actual.green - expected.green) <= 2
+				&& Math.abs(actual.blue - expected.blue) <= 2,
+				context + ": expected " + expected + " with RGB tolerance ±2 but was " + actual);
+	}
+
+	/**
+	 * The temporary document handed to the editor's presentation reconciler must
+	 * contain the replacements of earlier hunks. Parsers can otherwise reach a
+	 * later mining in the wrong grammar state and mark valid identifiers as errors.
+	 */
+	@Test
+	public void testSyntaxColoringAppliesPreviousDiffsInReplaceMode() throws Exception {
+		assertSyntaxColoringAppliesPreviousDiffs(UnifiedDiffMode.REPLACE_MODE);
+	}
+
+	@Test
+	public void testSyntaxColoringAppliesPreviousDiffsInOverlayMode() throws Exception {
+		assertSyntaxColoringAppliesPreviousDiffs(UnifiedDiffMode.OVERLAY_MODE);
+	}
+
+	@Test
+	public void testSyntaxColoringAppliesPreviousDiffsInReadOnlyOverlayMode() throws Exception {
+		assertSyntaxColoringAppliesPreviousDiffs(UnifiedDiffMode.OVERLAY_READ_ONLY_MODE);
+	}
+
+	@Test
+	public void testSyntaxColoringAppliesPreviousDiffsInRevertMode() throws Exception {
+		assertSyntaxColoringAppliesPreviousDiffs(UnifiedDiffMode.REVERT_MODE);
+	}
+
+	private void assertSyntaxColoringAppliesPreviousDiffs(UnifiedDiffMode mode) throws Exception {
+		List<String> scannedDocuments = new ArrayList<>();
+		viewer.unconfigure();
+		viewer.configure(syntaxColoringConfiguration(scannedDocuments));
+		switchToDocument(new Document(SYNTAX_LEFT));
+
+		assertTrue(open(SYNTAX_RIGHT, mode).isOK());
+		List<UnifiedDiff> diffs = UnifiedDiffManager.get(viewer);
+		assertThat(diffs).as("replacement, addition, deletion, and final replacement in " + mode).hasSize(4);
+		List<String> leftSides = diffs.stream().map(diff -> diff.leftStr).toList();
+		assertThat(leftSides)
+				.containsExactly("old replacement\n", "", "old deletion\n", "old final\n");
+		List<Boolean> miningSides = diffs.stream().map(UnifiedDiffCodeMiningProvider::needsCodeMining).toList();
+		if (UnifiedDiffMode.REPLACE_MODE.equals(mode)) {
+			assertThat(miningSides).as("left-side content displayed in replace mode")
+					.containsExactly(true, false, true, true);
+		} else {
+			assertThat(miningSides).as("right-side content displayed in " + mode)
+					.containsExactly(true, true, false, true);
+		}
+
+		UnifiedDiff finalDiff = diffs.get(3);
+		UnifiedDiffLineHeaderCodeMining finalMining = lineHeaderMiningFor(finalDiff);
+		draw(finalMining, scannedDocuments);
+
+		String expectedDocument = UnifiedDiffMode.REPLACE_MODE.equals(mode) ? SYNTAX_LEFT : SYNTAX_RIGHT;
+		assertThat(scannedDocuments).as("documents passed to syntax coloring in " + mode)
+				.contains(expectedDocument.substring(0, expectedDocument.length() - 1));
+	}
+
+	@Test
+	public void testSyntaxColoringUsesLiveOffsetsAfterApplyingEarlierOverlayDiff() throws Exception {
+		List<String> scannedDocuments = new ArrayList<>();
+		viewer.unconfigure();
+		viewer.configure(syntaxColoringConfiguration(scannedDocuments));
+		switchToDocument(new Document(SYNTAX_LEFT));
+		assertTrue(open(SYNTAX_RIGHT, UnifiedDiffMode.OVERLAY_MODE).isOK());
+
+		List<UnifiedDiff> diffs = UnifiedDiffManager.get(viewer);
+		UnifiedDiffLineHeaderCodeMining finalMining = lineHeaderMiningFor(diffs.get(3));
+		UnifiedDiff applied = diffs.remove(0);
+		document.replace(0, applied.leftStr.length(), "new replacement extended\n");
+
+		draw(finalMining, scannedDocuments);
+		assertThat(scannedDocuments).contains(SYNTAX_RIGHT.substring(0, SYNTAX_RIGHT.length() - 1));
+	}
+
+	@Test
+	public void testSyntaxColoringUsesLiveOffsetsAfterUndoingEarlierReplaceDiff() throws Exception {
+		List<String> scannedDocuments = new ArrayList<>();
+		viewer.unconfigure();
+		viewer.configure(syntaxColoringConfiguration(scannedDocuments));
+		switchToDocument(new Document(SYNTAX_LEFT));
+		assertTrue(open(SYNTAX_RIGHT, UnifiedDiffMode.REPLACE_MODE).isOK());
+
+		List<UnifiedDiff> diffs = UnifiedDiffManager.get(viewer);
+		UnifiedDiffLineHeaderCodeMining finalMining = lineHeaderMiningFor(diffs.get(3));
+		UnifiedDiff undone = diffs.remove(0);
+		document.replace(0, "new replacement extended\n".length(), undone.leftStr);
+
+		draw(finalMining, scannedDocuments);
+		assertThat(scannedDocuments).contains(SYNTAX_LEFT.substring(0, SYNTAX_LEFT.length() - 1));
+	}
+
+	@Test
+	public void testSyntaxColoringFallsBackWhenMiningOutlivesItsDiff() throws Exception {
+		List<String> scannedDocuments = new ArrayList<>();
+		viewer.unconfigure();
+		viewer.configure(syntaxColoringConfiguration(scannedDocuments));
+		switchToDocument(new Document(SYNTAX_LEFT));
+		assertTrue(open(SYNTAX_RIGHT, UnifiedDiffMode.OVERLAY_MODE).isOK());
+
+		List<UnifiedDiff> diffs = UnifiedDiffManager.get(viewer);
+		UnifiedDiff addition = diffs.get(1);
+		UnifiedDiffLineHeaderCodeMining staleMining = lineHeaderMiningFor(addition);
+		diffs.remove(addition);
+
+		draw(staleMining, scannedDocuments);
+		assertThat(scannedDocuments).contains("old replacement\ncommon a\nnew addition");
+	}
+
+	@Test
+	public void testSyntaxColoringScansAnnotationModelOnce() throws Exception {
+		List<String> scannedDocuments = new ArrayList<>();
+		viewer.unconfigure();
+		viewer.configure(syntaxColoringConfiguration(scannedDocuments));
+		CountingAnnotationModel countingModel = new CountingAnnotationModel();
+		switchToDocument(new Document(SYNTAX_LEFT), countingModel);
+		assertTrue(open(SYNTAX_RIGHT, UnifiedDiffMode.OVERLAY_MODE).isOK());
+
+		List<UnifiedDiff> diffs = UnifiedDiffManager.get(viewer);
+		UnifiedDiffLineHeaderCodeMining finalMining = lineHeaderMiningFor(diffs.get(3));
+		countingModel.resetIteratorCalls();
+
+		draw(finalMining, scannedDocuments);
+		assertEquals(1, countingModel.getIteratorCalls(),
+				"syntax coloring must collect all live diff positions in one annotation-model pass");
+	}
+
+	private UnifiedDiffLineHeaderCodeMining lineHeaderMiningFor(UnifiedDiff diff) throws Exception {
+		for (ICodeMining mining : provide()) {
+			if (mining instanceof UnifiedDiffLineHeaderCodeMining lineHeader
+					&& lineHeader.getUnifiedDiff() == diff) {
+				return lineHeader;
+			}
+		}
+		return fail("no line-header mining for diff at " + diff.leftStart);
+	}
+
+	private void draw(UnifiedDiffLineHeaderCodeMining mining, List<String> scannedDocuments) {
+		scannedDocuments.clear();
+		Image image = new Image(display, 400, 100);
+		GC gc = new GC(image);
+		try {
+			mining.draw(gc, viewer.getTextWidget(), null, 0, 0);
+		} finally {
+			gc.dispose();
+			image.dispose();
+		}
+	}
+
+	@Test
+	public void testFooterMiningDisposalDuringPlainDrawingDoesNotLoseHeight() throws Exception {
+		assertFooterDisposalDuringDrawing(false);
+	}
+
+	@Test
+	public void testFooterMiningDisposalDuringStyledDrawingDoesNotLoseHeight() throws Exception {
+		assertFooterDisposalDuringDrawing(true);
+	}
+
+	private void assertFooterDisposalDuringDrawing(boolean styled) throws Exception {
+		switchToDocument(new Document("line 0\nx"));
+		assertTrue(open("line 0\nchanged\n", MODE).isOK());
+		UnifiedDiffFooterCodeMining footer = footerMining();
+		UnifiedDiffFooterCodeMining[] painting = new UnifiedDiffFooterCodeMining[1];
+		Rectangle[] measuredRectangle = new Rectangle[1];
+		ProjectionViewer paintingViewer = new ProjectionViewer(shell, null, null, false, SWT.V_SCROLL) {
+			@Override
+			public List<StyleRange> computeStyleRanges(IDocument syntaxDocument, IRegion region) {
+				// Invalidate the cache after draw measured its size, before it draws the border.
+				measuredRectangle[0] = painting[0].getLastRectangle();
+				painting[0].dispose();
+				return styled ? new ArrayList<>(List.of(new StyleRange(region.getOffset(), region.getLength(),
+						display.getSystemColor(SWT.COLOR_DARK_BLUE), null))) : new ArrayList<>();
+			}
+		};
+		paintingViewer.setDocument(document);
+		paintingViewer.getTextWidget().setSize(400, 100);
+		Color deletionColor = new Color(display, 11, 22, 33);
+		Color detailedDiffColor = new Color(display, 44, 55, 66);
+		Color borderColor = new Color(display, 77, 88, 99);
+		painting[0] = new UnifiedDiffFooterCodeMining(document, provider, footer.getUnifiedDiff(), 4,
+				deletionColor, detailedDiffColor, borderColor, paintingViewer);
+		Rectangle bounds = paintingViewer.getTextWidget().getBounds();
+		Image image = new Image(display, bounds.width, bounds.height);
+		GC gc = new GC(image);
+		try {
+			Color canvasColor = display.getSystemColor(SWT.COLOR_WHITE);
+			gc.setBackground(canvasColor);
+			gc.fillRectangle(image.getBounds());
+			Point size = painting[0].draw(gc, paintingViewer.getTextWidget(), null, 0, 0);
+			int zoom = display.getPrimaryMonitor().getZoom();
+			ImageData data = image.getImageData(zoom);
+			String context = "footer disposal during " + (styled ? "styled" : "plain") + " drawing: widget="
+					+ bounds + ", client=" + paintingViewer.getTextWidget().getClientArea() + ", measured="
+					+ measuredRectangle[0] + ", returned=" + size + ", zoom=" + zoom + "%, native image="
+					+ data.width + "x" + data.height + ", display DPI=" + display.getDPI();
+			assertNotNull(measuredRectangle[0], context + ": must measure before the syntax-coloring callback");
+			assertTrue(size.y > 1 && size.y < bounds.height,
+					context + ": image must contain the band interior, border and following row");
+			assertEquals(new Point(measuredRectangle[0].width, measuredRectangle[0].height), size,
+					context + ": must retain measured extent after cache invalidation");
+			assertNull(painting[0].getLastRectangle(), context + ": disposal must clear the cached rectangle");
+			assertTrue(size.x >= 0 && size.x < bounds.width - 2,
+					context + ": samples must be beyond the label and before the right edge");
+			int sampleX = size.x + (bounds.width - size.x) / 2;
+			assertColorInLogicalPixel(data, zoom, sampleX, 0, deletionColor.getRGB(),
+					context + ": overlay must omit the shared top border");
+			assertColorInLogicalPixel(data, zoom, sampleX, size.y - 2, deletionColor.getRGB(),
+					context + ": band interior immediately above the bottom border");
+			assertColorInLogicalPixel(data, zoom, sampleX, size.y - 1, borderColor.getRGB(),
+					context + ": bottom border must still be painted after disposal at the measured height");
+			assertColorInLogicalPixel(data, zoom, sampleX, size.y, canvasColor.getRGB(),
+					context + ": drawing must not extend below the measured band");
+		} finally {
+			gc.dispose();
+			image.dispose();
+			painting[0].dispose();
+			paintingViewer.getTextWidget().dispose();
+			deletionColor.dispose();
+			detailedDiffColor.dispose();
+			borderColor.dispose();
+		}
+	}
+
+	private static void assertColorInLogicalPixel(ImageData data, int zoom, int logicalX, int logicalY, RGB expected,
+			String description) {
+		int left = (int) Math.floor(logicalX * zoom / 100.0);
+		int top = (int) Math.floor(logicalY * zoom / 100.0);
+		int right = (int) Math.ceil((logicalX + 1) * zoom / 100.0);
+		int bottom = (int) Math.ceil((logicalY + 1) * zoom / 100.0);
+		String context = description + ": logical pixel=(" + logicalX + ", " + logicalY + "), zoom=" + zoom
+				+ "%, image=" + data.width + "x" + data.height + ", native sample=[" + left + ", "
+				+ top + " .. " + right + ", " + bottom + "), expected=" + expected + ", RGB tolerance=±2";
+		assertTrue(left >= 0 && top >= 0 && right <= data.width && bottom <= data.height
+				&& left < right && top < bottom, context + ": sample must be inside the image");
+		boolean matched = false;
+		StringBuilder samples = new StringBuilder();
+		for (int pixelY = top; pixelY < bottom; pixelY++) {
+			for (int pixelX = left; pixelX < right; pixelX++) {
+				RGB actual = data.palette.getRGB(data.getPixel(pixelX, pixelY));
+				samples.append(" (").append(pixelX).append(", ").append(pixelY).append(")=").append(actual);
+				matched |= Math.abs(actual.red - expected.red) <= 2 && Math.abs(actual.green - expected.green) <= 2
+						&& Math.abs(actual.blue - expected.blue) <= 2;
+			}
+		}
+		if (!matched) {
+			int margin = Math.max(1, (int) Math.ceil(zoom / 100.0));
+			for (int pixelY = Math.max(0, top - margin); pixelY < Math.min(data.height, bottom + margin); pixelY++) {
+				if (pixelY < top || pixelY >= bottom) {
+					RGB actual = data.palette.getRGB(data.getPixel(left, pixelY));
+					samples.append(" adjacent (").append(left).append(", ").append(pixelY).append(")=").append(actual);
+				}
+			}
+		}
+		assertTrue(matched, context + ": no matching native pixel; actual samples and adjacent rows:" + samples);
 	}
 
 	/**
@@ -420,7 +767,8 @@ public class UnifiedDiffCodeMiningProviderTest {
 		switchToDocument(new Document("line 0\n" + keywords));
 
 		IStatus status = UnifiedDiffManager.open(viewer, document, model, null, "line 0\n" + keywords + " changed\n",
-				MODE, null, null, null, true, CONTEXT_LINES);
+				MODE, null, null, null, null, MergeViewerContentProvider.LEFT_CONTRIBUTOR,
+				MergeViewerContentProvider.RIGHT_CONTRIBUTOR, true, CONTEXT_LINES);
 		assertTrue(status.isOK(), "open() should succeed: " + status);
 
 		List<ICodeMining> minings = provide();
@@ -487,7 +835,8 @@ public class UnifiedDiffCodeMiningProviderTest {
 		switchToDocument(new Document("line 0\nx"));
 
 		String target = "line 0\nalpha alpha\nbravo bravo\ncarol carol\n";
-		IStatus status = UnifiedDiffManager.open(viewer, document, model, null, target, MODE, null, null, null, true,
+		IStatus status = UnifiedDiffManager.open(viewer, document, model, null, target, MODE, null, null, null, null,
+				MergeViewerContentProvider.LEFT_CONTRIBUTOR, MergeViewerContentProvider.RIGHT_CONTRIBUTOR, true,
 				CONTEXT_LINES);
 		assertTrue(status.isOK(), "open() should succeed: " + status);
 
@@ -541,6 +890,905 @@ public class UnifiedDiffCodeMiningProviderTest {
 		}
 	}
 
+	@Test
+	public void testFooterMiningRendersWhitespaceWithoutMovingDetailedDiff() throws Exception {
+		switchToDocument(new Document("line 0\npublic public public"));
+		IStatus status = UnifiedDiffManager.open(viewer, document, model, null,
+				"line 0\npublic public public changed\n", MODE, null, null, null, null,
+				MergeViewerContentProvider.LEFT_CONTRIBUTOR, MergeViewerContentProvider.RIGHT_CONTRIBUTOR, true,
+				CONTEXT_LINES);
+		assertTrue(status.isOK(), "open() should succeed: " + status);
+
+		UnifiedDiffFooterCodeMining footer = footerMining();
+		Color deletionColor = new Color(display, 255, 255, 255);
+		Color detailedDiffColor = new Color(display, 44, 55, 66);
+		UnifiedDiffFooterCodeMining paintingFooter = new UnifiedDiffFooterCodeMining(document, provider,
+				footer.getUnifiedDiff(), 4, deletionColor, detailedDiffColor, null, viewer);
+		Image withoutWhitespace = new Image(display, 500, 100);
+		Image withWhitespace = new Image(display, 500, 100);
+		IPreferenceStore store = EditorsUI.getPreferenceStore();
+		boolean oldShowWhitespace = store.getBoolean(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS);
+		boolean oldEnclosedSpaces = store.getBoolean(AbstractTextEditor.PREFERENCE_SHOW_ENCLOSED_SPACES);
+		try {
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, false);
+			draw(paintingFooter, withoutWhitespace);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, true);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_ENCLOSED_SPACES, true);
+			draw(paintingFooter, withWhitespace);
+
+			int withoutWhitespaceColumn = firstColumnWith(withoutWhitespace, detailedDiffColor);
+			int withWhitespaceColumn = firstColumnWith(withWhitespace, detailedDiffColor);
+			assertThat(withoutWhitespaceColumn).as("the detailed-diff background must be painted")
+					.isGreaterThanOrEqualTo(0);
+			assertEquals(withoutWhitespaceColumn, withWhitespaceColumn,
+					"visible whitespace must not move the detailed-diff background");
+			assertThat(differentPixels(withoutWhitespace, withWhitespace))
+					.as("visible spaces must add pixels to the rendered mining").isGreaterThan(0);
+		} finally {
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, oldShowWhitespace);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_ENCLOSED_SPACES, oldEnclosedSpaces);
+			withoutWhitespace.dispose();
+			withWhitespace.dispose();
+			paintingFooter.dispose();
+			deletionColor.dispose();
+			detailedDiffColor.dispose();
+		}
+	}
+
+	@Test
+	public void testHeaderMiningCachesWhitespaceWithoutMovingDetailedDiff() throws Exception {
+		switchToDocument(new Document("line 0\npublic public public\nline 2\n"));
+		IStatus status = UnifiedDiffManager.open(viewer, document, model, null,
+				"line 0\npublic public public changed\nline 2\n", MODE, null, null, null, null,
+				MergeViewerContentProvider.LEFT_CONTRIBUTOR, MergeViewerContentProvider.RIGHT_CONTRIBUTOR, true,
+				CONTEXT_LINES);
+		assertTrue(status.isOK(), "open() should succeed: " + status);
+
+		UnifiedDiffLineHeaderCodeMining header = headerMining();
+		Color deletionColor = new Color(display, 255, 255, 255);
+		Color detailedDiffColor = new Color(display, 44, 55, 66);
+		UnifiedDiffLineHeaderCodeMining paintingHeader = new UnifiedDiffLineHeaderCodeMining(header.getPosition(),
+				provider, header.getUnifiedDiff(), 4, deletionColor, detailedDiffColor, null, viewer);
+		Image withoutWhitespace = new Image(display, 500, 100);
+		Image firstWhitespacePaint = new Image(display, 500, 100);
+		Image cachedWhitespacePaint = new Image(display, 500, 100);
+		IPreferenceStore store = EditorsUI.getPreferenceStore();
+		boolean oldShowWhitespace = store.getBoolean(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS);
+		boolean oldEnclosedSpaces = store.getBoolean(AbstractTextEditor.PREFERENCE_SHOW_ENCLOSED_SPACES);
+		try {
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, false);
+			draw(paintingHeader, withoutWhitespace);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, true);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_ENCLOSED_SPACES, true);
+			draw(paintingHeader, firstWhitespacePaint);
+			draw(paintingHeader, cachedWhitespacePaint);
+
+			int withoutWhitespaceColumn = firstColumnWith(withoutWhitespace, detailedDiffColor);
+			int withWhitespaceColumn = firstColumnWith(firstWhitespacePaint, detailedDiffColor);
+			assertThat(withoutWhitespaceColumn).as("the detailed-diff background must be painted")
+					.isGreaterThanOrEqualTo(0);
+			assertEquals(withoutWhitespaceColumn, withWhitespaceColumn,
+					"visible whitespace must not move the detailed-diff background");
+			assertEquals(withWhitespaceColumn, firstColumnWith(cachedWhitespacePaint, detailedDiffColor),
+					"the cached repaint must preserve the detailed-diff position");
+		} finally {
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, oldShowWhitespace);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_ENCLOSED_SPACES, oldEnclosedSpaces);
+			withoutWhitespace.dispose();
+			firstWhitespacePaint.dispose();
+			cachedWhitespacePaint.dispose();
+			paintingHeader.dispose();
+			deletionColor.dispose();
+			detailedDiffColor.dispose();
+		}
+	}
+
+	@Test
+	public void testFooterMiningRendersLineFeedCharacters() throws Exception {
+		switchToDocument(new Document("line 0\nx"));
+		IStatus status = UnifiedDiffManager.open(viewer, document, model, null, "line 0\nfirst\nsecond\n", MODE,
+				null, null, null, null, MergeViewerContentProvider.LEFT_CONTRIBUTOR,
+				MergeViewerContentProvider.RIGHT_CONTRIBUTOR, true, CONTEXT_LINES);
+		assertTrue(status.isOK(), "open() should succeed: " + status);
+
+		UnifiedDiffFooterCodeMining footer = footerMining();
+		Color deletionColor = new Color(display, 255, 255, 255);
+		Color detailedDiffColor = new Color(display, 44, 55, 66);
+		UnifiedDiffFooterCodeMining paintingFooter = new UnifiedDiffFooterCodeMining(document, provider,
+				footer.getUnifiedDiff(), 4, deletionColor, detailedDiffColor, null, viewer);
+		Image withoutLineFeeds = new Image(display, 300, 100);
+		Image withLineFeeds = new Image(display, 300, 100);
+		IPreferenceStore store = EditorsUI.getPreferenceStore();
+		boolean oldShowWhitespace = store.getBoolean(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS);
+		boolean oldShowLineFeed = store.getBoolean(AbstractTextEditor.PREFERENCE_SHOW_LINE_FEED);
+		try {
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, true);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_LINE_FEED, false);
+			draw(paintingFooter, withoutLineFeeds);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_LINE_FEED, true);
+			draw(paintingFooter, withLineFeeds);
+
+			assertThat(differentPixels(withoutLineFeeds, withLineFeeds))
+					.as("line-feed markers must add pixels to the rendered mining").isGreaterThan(0);
+		} finally {
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, oldShowWhitespace);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_LINE_FEED, oldShowLineFeed);
+			withoutLineFeeds.dispose();
+			withLineFeeds.dispose();
+			paintingFooter.dispose();
+			deletionColor.dispose();
+			detailedDiffColor.dispose();
+		}
+	}
+
+	/** A trailing empty added CRLF line remains visible in a footer mining. */
+	@Test
+	public void testFooterMiningRendersTrailingBlankLineDelimiters() throws Exception {
+		switchToDocument(new Document("line 0\r\npublic class MyClass {")); //$NON-NLS-1$
+		String source = "line 0\r\npublic class MyClass { \r\n\r\n"; //$NON-NLS-1$
+		IStatus status = UnifiedDiffManager.open(viewer, document, model, null, source, MODE, null, null, null, null,
+				MergeViewerContentProvider.LEFT_CONTRIBUTOR, MergeViewerContentProvider.RIGHT_CONTRIBUTOR, false,
+				CONTEXT_LINES);
+		assertTrue(status.isOK(), "open() should succeed: " + status); //$NON-NLS-1$
+
+		UnifiedDiffFooterCodeMining footer = footerMining();
+		assertThat(footer.getUnifiedDiff().detailedDiffs)
+				.as("the word diff must retain the trailing-space and delimiter addition") //$NON-NLS-1$
+				.isNotEmpty();
+		Color deletionColor = new Color(display, 255, 255, 255);
+		Color detailedDiffColor = new Color(display, 44, 55, 66);
+		UnifiedDiffFooterCodeMining paintingFooter = new UnifiedDiffFooterCodeMining(document, provider,
+				footer.getUnifiedDiff(), 4, deletionColor, detailedDiffColor, null, viewer);
+		Image withoutLineDelimiters = new Image(display, 500, 100);
+		Image withLineDelimiters = new Image(display, 500, 100);
+		IPreferenceStore store = EditorsUI.getPreferenceStore();
+		boolean oldShowWhitespace = store.getBoolean(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS);
+		boolean oldShowCarriageReturn = store.getBoolean(AbstractTextEditor.PREFERENCE_SHOW_CARRIAGE_RETURN);
+		boolean oldShowLineFeed = store.getBoolean(AbstractTextEditor.PREFERENCE_SHOW_LINE_FEED);
+		try {
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, true);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_CARRIAGE_RETURN, false);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_LINE_FEED, false);
+			draw(paintingFooter, withoutLineDelimiters);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_CARRIAGE_RETURN, true);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_LINE_FEED, true);
+			draw(paintingFooter, withLineDelimiters);
+
+			int renderedHeight = paintingFooter.getLastRectangle().height;
+			int lineHeight = viewer.getTextWidget().getLineHeight();
+			int secondLineTop = lineHeight + viewer.getTextWidget().getLineSpacing();
+			int delimiterMarkerWidth;
+			GC markerGc = new GC(withLineDelimiters);
+			try {
+				markerGc.setFont(viewer.getTextWidget().getFont());
+				delimiterMarkerWidth = markerGc.stringExtent("¤¶").x; //$NON-NLS-1$
+			} finally {
+				markerGc.dispose();
+			}
+			assertThat(renderedHeight).as("the footer mining must retain the trailing blank line") //$NON-NLS-1$
+					.isGreaterThan(lineHeight);
+			int lastDetailedColumn = lastColumnWithInBand(withLineDelimiters.getImageData(),
+					detailedDiffColor.getRGB(), secondLineTop, renderedHeight);
+			assertThat(lastDetailedColumn)
+					.as("the added blank line's darker background must cover its CRLF marker") //$NON-NLS-1$
+					.isGreaterThanOrEqualTo(0).isLessThan(delimiterMarkerWidth + 2);
+			assertThat(differentPixels(withoutLineDelimiters, withLineDelimiters, 0, lineHeight))
+					.as("the added content line's CRLF marker must be rendered").isGreaterThan(0); //$NON-NLS-1$
+			assertThat(differentPixels(withoutLineDelimiters, withLineDelimiters, secondLineTop, renderedHeight))
+					.as("the added blank line's CRLF marker must be rendered").isGreaterThan(0); //$NON-NLS-1$
+		} finally {
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, oldShowWhitespace);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_CARRIAGE_RETURN, oldShowCarriageReturn);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_LINE_FEED, oldShowLineFeed);
+			withoutLineDelimiters.dispose();
+			withLineDelimiters.dispose();
+			paintingFooter.dispose();
+			deletionColor.dispose();
+			detailedDiffColor.dispose();
+		}
+	}
+
+	/** A trailing empty removed CRLF line remains visible as its own mining row. */
+	@Test
+	public void testHeaderMiningRendersTrailingBlankLineDelimiters() throws Exception {
+		switchToDocument(new Document("line 0\r\npublic class MyClass {\r\n\t\r\nline 4\r\n")); //$NON-NLS-1$
+		String source = "line 0\r\npublic class MyClass2 { \r\n\r\nline 4\r\n"; //$NON-NLS-1$
+		IStatus status = UnifiedDiffManager.open(viewer, document, model, null, source, UnifiedDiffMode.REVERT_MODE,
+				null, null, null, null, MergeViewerContentProvider.LEFT_CONTRIBUTOR,
+				MergeViewerContentProvider.RIGHT_CONTRIBUTOR, false, CONTEXT_LINES);
+		assertTrue(status.isOK(), "open() should succeed: " + status); //$NON-NLS-1$
+		List<UnifiedDiff> diffs = UnifiedDiffManager.get(viewer);
+		viewer.updateCodeMinings();
+		waitForAttachedMinings(diffs, allRegions().size());
+
+		UnifiedDiffLineHeaderCodeMining header = headerMining();
+		CodeMiningLineHeaderAnnotation annotation = assertInstanceOf(CodeMiningLineHeaderAnnotation.class,
+				attachedMiningAnnotationOf(header.getUnifiedDiff()));
+		assertThat(header.getUnifiedDiff().detailedDiffs)
+				.as("the word diff must retain the whitespace-only tab/space replacement") //$NON-NLS-1$
+				.hasSize(2).anyMatch(diff -> diff.leftStr.contains("\t")); //$NON-NLS-1$
+		int tabOffset = document.get().indexOf('\t');
+		assertTrue(hasAnnotationCovering(".detailedAddition", tabOffset), //$NON-NLS-1$
+				"the current tab must have a detailed-diff annotation"); //$NON-NLS-1$
+		Color deletionColor = new Color(display, 255, 255, 255);
+		Color detailedDiffColor = new Color(display, 44, 55, 66);
+		UnifiedDiffLineHeaderCodeMining paintingHeader = new UnifiedDiffLineHeaderCodeMining(header.getPosition(),
+				provider, header.getUnifiedDiff(), 4, deletionColor, detailedDiffColor, null, viewer);
+		Image withoutLineDelimiters = new Image(display, 500, 100);
+		Image withLineDelimiters = new Image(display, 500, 100);
+		IPreferenceStore store = EditorsUI.getPreferenceStore();
+		boolean oldShowWhitespace = store.getBoolean(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS);
+		boolean oldShowCarriageReturn = store.getBoolean(AbstractTextEditor.PREFERENCE_SHOW_CARRIAGE_RETURN);
+		boolean oldShowLineFeed = store.getBoolean(AbstractTextEditor.PREFERENCE_SHOW_LINE_FEED);
+		try {
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, true);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_CARRIAGE_RETURN, false);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_LINE_FEED, false);
+			draw(paintingHeader, withoutLineDelimiters);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_CARRIAGE_RETURN, true);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_LINE_FEED, true);
+			draw(paintingHeader, withLineDelimiters);
+
+			int renderedHeight = paintingHeader.getLastRectangle().height;
+			assertThat(renderedHeight).as("the deletion mining must retain the trailing blank line") //$NON-NLS-1$
+					.isGreaterThan(viewer.getTextWidget().getLineHeight());
+			assertEquals(renderedHeight, annotation.getHeight(),
+					"the editor must reserve the full painted height so the current source line remains visible"); //$NON-NLS-1$
+			assertThat(UnifiedDiffCodeMiningProvider.createDetailedDiffBackgroundRanges(header.getUnifiedDiff(), 4,
+					detailedDiffColor)).as("the mining must retain the trailing-space detailed range").hasSize(2); //$NON-NLS-1$
+			int lineHeight = viewer.getTextWidget().getLineHeight();
+			int secondLineTop = lineHeight + viewer.getTextWidget().getLineSpacing();
+			int delimiterMarkerWidth;
+			GC markerGc = new GC(withLineDelimiters);
+			try {
+				markerGc.setFont(viewer.getTextWidget().getFont());
+				delimiterMarkerWidth = markerGc.stringExtent("¤¶").x; //$NON-NLS-1$
+			} finally {
+				markerGc.dispose();
+			}
+			assertThat(colorRunsInBand(withLineDelimiters, detailedDiffColor, 0, lineHeight))
+					.as("the class-name and trailing-space changes must both have darker backgrounds") //$NON-NLS-1$
+					.isGreaterThanOrEqualTo(2);
+			assertThat(lastColumnWithInBand(withLineDelimiters.getImageData(), detailedDiffColor.getRGB(),
+					secondLineTop, renderedHeight))
+					.as("the removed blank line's darker background must cover only its CRLF marker") //$NON-NLS-1$
+					.isGreaterThanOrEqualTo(0).isLessThan(delimiterMarkerWidth + 2);
+			assertThat(differentPixels(withoutLineDelimiters, withLineDelimiters, 0, lineHeight))
+					.as("the removed content line's CRLF marker must be rendered").isGreaterThan(0); //$NON-NLS-1$
+			assertThat(differentPixels(withoutLineDelimiters, withLineDelimiters, secondLineTop, renderedHeight))
+					.as("the removed blank line's CRLF marker must be rendered").isGreaterThan(0); //$NON-NLS-1$
+		} finally {
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, oldShowWhitespace);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_CARRIAGE_RETURN, oldShowCarriageReturn);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_LINE_FEED, oldShowLineFeed);
+			withoutLineDelimiters.dispose();
+			withLineDelimiters.dispose();
+			paintingHeader.dispose();
+			deletionColor.dispose();
+			detailedDiffColor.dispose();
+		}
+	}
+
+	@Test
+	public void testTallerEmojiMiningReservesSpaceAboveNumberedSourceLines() throws Exception {
+		String editorSource = numberedLines(50).get();
+		String comparedSource = editorSource.replace("line 9\n", "new replacement\n")
+				.replace("line 41\nline 42\nline 43\n", "new section\n" + "\t😀 new entry\n".repeat(25));
+		switchToDocument(new Document(editorSource));
+		Font font = emojiTestFont(9);
+		viewer.getTextWidget().setFont(font);
+		viewer.getTextWidget().setLineSpacing(3);
+		viewer.getTextWidget().setSize(800, 1200);
+		installCodeMinings(provider);
+		Image image = new Image(display, 800, 1200);
+		GC gc = new GC(image);
+		try {
+			assumeTrue(emojiLineHeight(font) > viewer.getTextWidget().getLineHeight(),
+					"the available font must render emoji taller than the editor's base line height");
+			assertTrue(open(comparedSource).isOK());
+			List<UnifiedDiff> diffs = UnifiedDiffManager.get(viewer);
+			assertThat(diffs).hasSize(2);
+			waitForAttachedMinings(diffs, allRegions().size());
+			UnifiedDiff lastDiff = diffs.get(1);
+			CodeMiningLineHeaderAnnotation annotation = assertInstanceOf(CodeMiningLineHeaderAnnotation.class,
+					attachedMiningAnnotationOf(lastDiff));
+			List<ICodeMining> minings = provide();
+			ICodeMining mining = minings.stream().filter(candidate -> candidate instanceof UnifiedDiffLineHeaderCodeMining header
+					&& header.getUnifiedDiff() == lastDiff).findFirst().orElseThrow();
+			int widgetOffset = viewer.modelOffset2WidgetOffset(mining.getPosition().offset);
+			int reservedHeight = annotation.getHeight(gc);
+			int sourceY = viewer.getTextWidget().getLocationAtOffset(widgetOffset).y;
+			Point painted = mining.draw(gc, viewer.getTextWidget(), null, 0, sourceY - reservedHeight);
+			assertThat(reservedHeight).as("the framework reserves taller rows for emoji")
+					.isGreaterThan(26 * (viewer.getTextWidget().getLineHeight() + viewer.getTextWidget().getLineSpacing()));
+			assertEquals(reservedHeight, painted.y, "the painted band stops above the numbered source line");
+			assertEquals(reservedHeight, annotation.getHeight(), "layout without a GC reserves the same height");
+			assertEquals(editorSource, document.get(), "rendering leaves the numbered source unchanged");
+			minings.forEach(ICodeMining::dispose);
+		} finally {
+			gc.dispose();
+			image.dispose();
+			viewer.getTextWidget().setFont(null);
+			font.dispose();
+		}
+	}
+
+	@Test
+	public void testEmojiHeaderHeightMatchesClickOverlay() throws Exception {
+		assertEmojiMiningHeight(false, false, 3);
+	}
+
+	@Test
+	public void testEmojiLayoutCacheRefreshesWhenFontOrLineSpacingChanges() throws Exception {
+		switchToDocument(new Document("old replacement"));
+		String label = "new replacement\n😀\nnew final";
+		List<UnifiedDiff> container = new ArrayList<>();
+		UnifiedDiff diff = new UnifiedDiff(document, 0, document.getLength(), document.get(), new Document(label),
+				0, label.length(), label, container, MODE);
+		container.add(diff);
+		Color color = display.getSystemColor(SWT.COLOR_GREEN);
+		Font small = emojiTestFont(9);
+		Font large = emojiTestFont(14);
+		List<ICodeMining> minings = List.of(
+				new UnifiedDiffLineHeaderCodeMining(new Position(0, document.getLength()), provider, diff, 4,
+						color, color, null, viewer),
+				new UnifiedDiffFooterCodeMining(document, provider, diff, 4, color, color, null, viewer));
+		Image image = new Image(display, 500, 300);
+		GC gc = new GC(image);
+		try {
+			for (ICodeMining mining : minings) {
+				viewer.getTextWidget().setFont(small);
+				viewer.getTextWidget().setLineSpacing(0);
+				String initial = mining.getLabel();
+				Point initialExtent = mining.draw(gc, viewer.getTextWidget(), null, 0, 0);
+				assertSame(initial, mining.getLabel(), "painting reuses the measured reservation label");
+				assertSame(initial, CompletableFuture.supplyAsync(mining::getLabel).get(10, TimeUnit.SECONDS),
+						"background callers use cached metrics without touching SWT");
+				viewer.getTextWidget().setLineSpacing(3);
+				String spaced = mining.getLabel();
+				assertNotSame(initial, spaced, "line spacing invalidates reservation rounding");
+				Point spacedExtent = mining.draw(gc, viewer.getTextWidget(), null, 0, 0);
+				assertThat(spacedExtent.y).isGreaterThanOrEqualTo(initialExtent.y);
+				assertSame(spaced, mining.getLabel());
+				viewer.getTextWidget().setFont(large);
+				String resized = mining.getLabel();
+				assertNotSame(spaced, resized, "font changes invalidate glyph metrics");
+				Point resizedExtent = mining.draw(gc, viewer.getTextWidget(), null, 0, 0);
+				assertThat(resizedExtent.y).isGreaterThanOrEqualTo(spacedExtent.y);
+				assertSame(resized, mining.getLabel());
+				mining.dispose();
+				assertSame(resized, mining.getLabel(), "disposed minings do not allocate new layout resources");
+			}
+		} finally {
+			minings.forEach(ICodeMining::dispose);
+			gc.dispose();
+			image.dispose();
+			viewer.getTextWidget().setFont(null);
+			small.dispose();
+			large.dispose();
+		}
+	}
+
+	@Test
+	public void testEmojiMiningLabelAndClickIgnoreUnavailableWidget() throws Exception {
+		class ClosingViewer extends ProjectionViewer {
+			boolean unavailable;
+
+			ClosingViewer() {
+				super(shell, null, null, false, SWT.V_SCROLL);
+			}
+
+			@Override
+			public StyledText getTextWidget() {
+				return unavailable ? null : super.getTextWidget();
+			}
+		}
+		ClosingViewer closingViewer = new ClosingViewer();
+		closingViewer.setDocument(document);
+		String label = "😀 new replacement";
+		List<UnifiedDiff> container = new ArrayList<>();
+		UnifiedDiff diff = new UnifiedDiff(document, 0, document.getLength(), document.get(), new Document(label),
+				0, label.length(), label, container, MODE);
+		container.add(diff);
+		Color color = display.getSystemColor(SWT.COLOR_GREEN);
+		List<ICodeMining> minings = List.of(
+				new UnifiedDiffLineHeaderCodeMining(new Position(0, document.getLength()), provider, diff, 4,
+						color, color, null, closingViewer),
+				new UnifiedDiffFooterCodeMining(document, provider, diff, 4, color, color, null, closingViewer));
+		StyledText textWidget = closingViewer.getTextWidget();
+		GC gc = new GC(textWidget);
+		try {
+			for (ICodeMining mining : minings) {
+				String cached = mining.getLabel();
+				mining.draw(gc, textWidget, null, 0, 0);
+				closingViewer.unavailable = true;
+				assertSame(cached, mining.getLabel());
+				mining.getAction().accept(null);
+				assertEquals(0, textWidget.getChildren().length, "a stale click does not create an overlay");
+				closingViewer.unavailable = false;
+			}
+			gc.dispose();
+			textWidget.dispose();
+			for (ICodeMining mining : minings) {
+				assertNotNull(mining.getLabel());
+				mining.getAction().accept(null);
+			}
+		} finally {
+			closingViewer.unavailable = false;
+			minings.forEach(ICodeMining::dispose);
+			if (!gc.isDisposed()) {
+				gc.dispose();
+			}
+		}
+	}
+
+	@Test
+	public void testEmojiMiningUsesPlainLayoutWhenSyntaxHighlightingHasBadLocations() throws Exception {
+		ProjectionViewer failingViewer = new ProjectionViewer(shell, null, null, false, SWT.V_SCROLL) {
+			@Override
+			public List<StyleRange> computeStyleRanges(IDocument syntaxDocument, IRegion region) throws BadLocationException {
+				throw new BadLocationException();
+			}
+		};
+		failingViewer.setDocument(document);
+		String label = "😀 new replacement\nnew final";
+		List<UnifiedDiff> container = new ArrayList<>();
+		UnifiedDiff diff = new UnifiedDiff(document, 7, document.getLength() - 7, document.get(7, document.getLength() - 7),
+				new Document(label), 0, label.length(), label, container, MODE);
+		container.add(diff);
+		Color color = display.getSystemColor(SWT.COLOR_GREEN);
+		List<ICodeMining> minings = List.of(
+				new UnifiedDiffLineHeaderCodeMining(new Position(7, document.getLength() - 7), provider, diff, 4,
+						color, color, null, failingViewer),
+				new UnifiedDiffFooterCodeMining(document, provider, diff, 4, color, color, null, failingViewer));
+		document.set("");
+		GC gc = new GC(failingViewer.getTextWidget());
+		try {
+			for (ICodeMining mining : minings) {
+				assertNotNull(mining.getLabel(), "stale offsets and failed highlighting leave a usable plain label");
+				Point extent = mining.draw(gc, failingViewer.getTextWidget(), null, 0, 0);
+				assertThat(extent.y).isGreaterThanOrEqualTo(2 * failingViewer.getTextWidget().getLineHeight());
+			}
+		} finally {
+			minings.forEach(ICodeMining::dispose);
+			gc.dispose();
+		}
+	}
+
+	@Test
+	public void testHighlightingRuntimeFailuresAreLoggedOnceAndUseCachedPlainLayout() throws Exception {
+		for (boolean invalidPresentation : new boolean[] { false, true }) {
+			List<IStatus> failures = new ArrayList<>();
+			int[] calls = { 0 };
+			RuntimeException failure = new IllegalArgumentException("synthetic highlighting failure");
+			ILogListener listener = (status, _) -> {
+				if (status.getException() == failure || status.getException() instanceof IllegalStateException
+						&& "Invalid presentation with style range starting before source offset".equals(status.getMessage())) {
+					failures.add(status);
+				}
+			};
+			ProjectionViewer failingViewer = new ProjectionViewer(shell, null, null, false, SWT.V_SCROLL) {
+				@Override
+				public List<StyleRange> computeStyleRanges(IDocument syntaxDocument, IRegion region) {
+					calls[0]++;
+					if (invalidPresentation) {
+						return List.of(new StyleRange(region.getOffset() - 1, 1, null, null));
+					}
+					throw failure;
+				}
+			};
+			failingViewer.setDocument(document);
+			String label = "😀 new replacement";
+			List<UnifiedDiff> container = new ArrayList<>();
+			UnifiedDiff diff = new UnifiedDiff(document, 7, document.getLength() - 7, document.get(7, document.getLength() - 7),
+					new Document(label), 0, label.length(), label, container, MODE);
+			container.add(diff);
+			Color color = display.getSystemColor(SWT.COLOR_GREEN);
+			List<ICodeMining> minings = List.of(
+					new UnifiedDiffLineHeaderCodeMining(new Position(7, document.getLength() - 7), provider, diff, 4,
+							color, color, null, failingViewer),
+					new UnifiedDiffFooterCodeMining(document, provider, diff, 4, color, color, null, failingViewer));
+			GC gc = new GC(failingViewer.getTextWidget());
+			Platform.addLogListener(listener);
+			try {
+				for (ICodeMining mining : minings) {
+					String cached = mining.getLabel();
+					assertNotNull(cached);
+					assertSame(cached, mining.getLabel());
+					mining.draw(gc, failingViewer.getTextWidget(), null, 0, 0);
+					assertSame(cached, mining.getLabel(), "failed highlighting is cached rather than retried during painting");
+				}
+				assertEquals(2, calls[0], "highlighting is attempted only once per mining");
+				assertEquals(2, failures.size(), "each mining logs its failure once");
+			} finally {
+				Platform.removeLogListener(listener);
+				minings.forEach(ICodeMining::dispose);
+				gc.dispose();
+			}
+		}
+	}
+
+	@Test
+	public void testDisposalDuringHighlightingCannotAllocateNewMiningFonts() throws Exception {
+		for (boolean footer : new boolean[] { false, true }) {
+			for (String operation : List.of("label", "rowHeight", "draw")) {
+				ICodeMining[] mining = new ICodeMining[1];
+				int[] calls = { 0 };
+				ProjectionViewer disposingViewer = new ProjectionViewer(shell, null, null, false, SWT.V_SCROLL) {
+					@Override
+					public List<StyleRange> computeStyleRanges(IDocument syntaxDocument, IRegion region) {
+						calls[0]++;
+						mining[0].dispose();
+						return List.of(new StyleRange(region.getOffset(), region.getLength(), null, null, SWT.BOLD));
+					}
+				};
+				disposingViewer.setDocument(document);
+				String label = "😀 new replacement";
+				List<UnifiedDiff> container = new ArrayList<>();
+				UnifiedDiff diff = new UnifiedDiff(document, 0, document.getLength(), document.get(), new Document(label),
+						0, label.length(), label, container, MODE);
+				container.add(diff);
+				Color color = display.getSystemColor(SWT.COLOR_GREEN);
+				mining[0] = footer
+						? new UnifiedDiffFooterCodeMining(document, provider, diff, 4, color, color, null, disposingViewer)
+						: new UnifiedDiffLineHeaderCodeMining(new Position(0, document.getLength()), provider, diff, 4,
+								color, color, null, disposingViewer);
+				StyledText textWidget = disposingViewer.getTextWidget();
+				GC gc = new GC(textWidget);
+				try {
+					switch (operation) {
+					case "label" -> assertNotNull(mining[0].getLabel());
+					case "rowHeight" -> assertEquals(0, miningRowHeight(mining[0], textWidget));
+					case "draw" -> mining[0].draw(gc, textWidget, null, 0, 0);
+					default -> fail("unknown operation");
+					}
+					assertEquals(1, calls[0]);
+					assertNotNull(mining[0].getLabel());
+					assertEquals(0, miningRowHeight(mining[0], textWidget));
+					assertEquals(new Point(0, 0), mining[0].draw(gc, textWidget, null, 0, 0));
+					assertEquals(1, calls[0], "disposed minings do not invoke highlighting again");
+					var fonts = mining[0].getClass().getDeclaredField("styledFonts");
+					fonts.setAccessible(true);
+					assertThat((Map<?, ?>) fonts.get(mining[0])).as("no fonts are allocated after disposal").isEmpty();
+					assertNull(footer ? ((UnifiedDiffFooterCodeMining) mining[0]).getLastRectangle()
+							: ((UnifiedDiffLineHeaderCodeMining) mining[0]).getLastRectangle());
+				} finally {
+					mining[0].dispose();
+					gc.dispose();
+				}
+			}
+		}
+	}
+
+	private int miningRowHeight(ICodeMining mining, StyledText textWidget) {
+		return mining instanceof UnifiedDiffFooterCodeMining footer ? footer.getRowHeight(textWidget)
+				: ((UnifiedDiffLineHeaderCodeMining) mining).getRowHeight(textWidget);
+	}
+
+	@Test
+	public void testRefreshingMiningsReplacesInstancesDisposedByTheFramework() throws Exception {
+		switchToDocument(new Document("old replacement\ncommon\n"));
+		installCodeMinings(provider);
+		assertTrue(open("😀 new replacement\ncommon\n").isOK());
+		List<UnifiedDiff> diffs = UnifiedDiffManager.get(viewer);
+		waitForAttachedMinings(diffs, allRegions().size());
+		ICodeMining original = attachedMinings().get(0);
+		GC gc = new GC(viewer.getTextWidget());
+		try {
+			assertThat(original.draw(gc, viewer.getTextWidget(), null, 0, 0).y).isGreaterThan(0);
+			viewer.updateCodeMinings();
+			waitUntil(() -> !attachedMinings().isEmpty() && attachedMinings().get(0) != original,
+					() -> "a refresh replaces the framework-owned mining");
+			ICodeMining replacement = attachedMinings().get(0);
+			assertEquals(new Point(0, 0), original.draw(gc, viewer.getTextWidget(), null, 0, 0),
+					"the framework disposed the original mining");
+			assertThat(replacement.draw(gc, viewer.getTextWidget(), null, 0, 0).y).isGreaterThan(0);
+			viewer.updateCodeMinings();
+			waitUntil(() -> !attachedMinings().isEmpty() && attachedMinings().get(0) != replacement,
+					() -> "a second refresh also leaves a live mining");
+			assertThat(attachedMinings().get(0).draw(gc, viewer.getTextWidget(), null, 0, 0).y).isGreaterThan(0);
+		} finally {
+			gc.dispose();
+		}
+	}
+
+	@Test
+	public void testEmojiFooterHeightMatchesClickOverlay() throws Exception {
+		assertEmojiMiningHeight(true, false, 3);
+	}
+
+	@Test
+	public void testPlainTextEmojiMiningHeightMatchesClickOverlay() throws Exception {
+		assertEmojiMiningHeight(false, true, 3);
+	}
+
+	@Test
+	public void testEmojiMiningHeightMatchesClickOverlayWithoutLineSpacing() throws Exception {
+		assertEmojiMiningHeight(false, false, 0);
+		assertEmojiMiningHeight(true, false, 0);
+	}
+
+	private void assertEmojiMiningHeight(boolean footer, boolean plainText, int lineSpacing) throws Exception {
+		if (plainText) {
+			viewer.unconfigure();
+			viewer.configure(new SourceViewerConfiguration());
+		}
+		switchToDocument(new Document("old replacement"));
+		String label = "new replacement\n😀😎❌\nnew final\n\n";
+		List<UnifiedDiff> container = new ArrayList<>();
+		UnifiedDiff diff = new UnifiedDiff(document, 0, document.getLength(), document.get(), new Document(label),
+				0, label.length(), label, container, MODE);
+		container.add(diff);
+		int finalStart = label.indexOf("final");
+		diff.detailedDiffs.add(new UnifiedDiff(document, 0, 0, "", new Document(label), finalStart, finalStart + 5,
+				"final", container, MODE));
+		Font font = emojiTestFont(9);
+		Color deletionColor = new Color(display, 11, 22, 33);
+		Color detailedDiffColor = new Color(display, 44, 55, 66);
+		ICodeMining mining = footer
+				? new UnifiedDiffFooterCodeMining(document, provider, diff, 4, deletionColor, detailedDiffColor, null, viewer)
+				: new UnifiedDiffLineHeaderCodeMining(new Position(0, document.getLength()), provider, diff, 4,
+						deletionColor, detailedDiffColor, null, viewer);
+		Image image = new Image(display, 500, 300);
+		GC gc = new GC(image);
+		try {
+			viewer.getTextWidget().setFont(font);
+			viewer.getTextWidget().setLineSpacing(lineSpacing);
+			int baseHeight = viewer.getTextWidget().getLineHeight();
+			Point extent = mining.draw(gc, viewer.getTextWidget(), null, 0, 0);
+			assertEquals(extent, mining.draw(gc, viewer.getTextWidget(), null, 0, 0), "cached paint keeps its height");
+			mining.getAction().accept(null);
+			StyledText overlay = (StyledText) viewer.getTextWidget().getChildren()[0];
+			int rowHeight = extent.y / overlay.getLineCount();
+			if (!plainText) {
+				int zoom = display.getPrimaryMonitor().getZoom();
+				assertThat(lastColumnWithInBand(image.getImageData(zoom), detailedDiffColor.getRGB(),
+						2 * rowHeight * zoom / 100, 3 * rowHeight * zoom / 100))
+						.as("the detailed background follows the taller emoji row").isGreaterThanOrEqualTo(0);
+			}
+			assertEquals(4, overlay.getLineCount(), "the final blank row remains visible");
+			rowHeight = overlay.getLocationAtOffset(overlay.getOffsetAtLine(1)).y;
+			assertThat(extent.y - overlay.getLinePixel(overlay.getLineCount()))
+					.as("only sub-row rounding space remains below the overlay")
+					.isGreaterThanOrEqualTo(0).isLessThan(baseHeight + lineSpacing);
+			for (int line = 0; line < overlay.getLineCount(); line++) {
+				assertEquals(line * rowHeight, overlay.getLocationAtOffset(overlay.getOffsetAtLine(line)).y,
+						"clicking does not change the row positions");
+			}
+			assertThat(overlay.getLineHeight()).as("the uniform row accommodates the overlay's fallback glyphs")
+					.isLessThanOrEqualTo(rowHeight);
+		} finally {
+			for (Control child : viewer.getTextWidget().getChildren()) {
+				child.dispose();
+			}
+			gc.dispose();
+			image.dispose();
+			mining.dispose();
+			viewer.getTextWidget().setFont(null);
+			font.dispose();
+			deletionColor.dispose();
+			detailedDiffColor.dispose();
+		}
+	}
+
+	@Test
+	public void testSanitizedManualSourcesReserveEmojiMiningsAtSmallFontSizes() throws Exception {
+		String editorSource = manualFixture("editor");
+		String comparedSource = manualFixture("compared");
+		for (int fontSize : new int[] { 9, 14 }) {
+			assertManualSourcesReserveMinings(editorSource, comparedSource, fontSize);
+		}
+	}
+
+	private Font emojiTestFont(int size) {
+		String family = display.getFontList("Monaco", true).length > 0
+				? "Monaco" : viewer.getTextWidget().getFont().getFontData()[0].getName();
+		return new Font(display, family, size, SWT.NORMAL);
+	}
+
+	private int emojiLineHeight(Font font) {
+		TextLayout layout = new TextLayout(display);
+		try {
+			layout.setFont(font);
+			var metrics = layout.getLineMetrics(0);
+			layout.setAscent(metrics.getAscent() + metrics.getLeading());
+			layout.setDescent(metrics.getDescent());
+			layout.setText("😀");
+			return layout.getLineBounds(0).height;
+		} finally {
+			layout.dispose();
+		}
+	}
+
+	private String manualFixture(String side) throws Exception {
+		try (var stream = getClass().getResourceAsStream("/testdata/unifieddiff-" + side + ".txt")) {
+			assertNotNull(stream, "the sanitized comparison fixture is packaged with the tests");
+			String source = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+			if (source.endsWith("\n")) {
+				source = source.substring(0, source.length() - 1);
+			}
+			return source.replace("\r\n", "\n").replace("\n", "\r\n");
+		}
+	}
+
+	private void assertManualSourcesReserveMinings(String editorSource, String comparedSource, int fontSize) throws Exception {
+		switchToDocument(new Document(editorSource));
+		Font font = emojiTestFont(fontSize);
+		viewer.getTextWidget().setFont(font);
+		viewer.getTextWidget().setSize(800, 1200);
+		installCodeMinings(provider);
+		Image image = new Image(display, 800, 1200);
+		GC gc = new GC(image);
+		List<ICodeMining> minings = List.of();
+		try {
+			IStatus status = UnifiedDiffManager.open(viewer, document, model, null, comparedSource,
+					UnifiedDiffMode.OVERLAY_MODE, null, null, null, null, MergeViewerContentProvider.LEFT_CONTRIBUTOR,
+					MergeViewerContentProvider.RIGHT_CONTRIBUTOR, true, -1);
+			assertTrue(status.isOK());
+			List<UnifiedDiff> diffs = UnifiedDiffManager.get(viewer);
+			assertThat(diffs).hasSize(5);
+			assertEquals(editorSource, document.get(), "overlay mode must not change the editor source");
+			waitForAttachedMinings(List.of(diffs.get(0), diffs.get(1), diffs.get(2), diffs.get(4)), 0);
+			minings = provide();
+			for (ICodeMining mining : minings) {
+				if (!(mining instanceof UnifiedDiffLineHeaderCodeMining header)) {
+					continue;
+				}
+				CodeMiningLineHeaderAnnotation annotation = assertInstanceOf(CodeMiningLineHeaderAnnotation.class,
+						attachedMiningAnnotationOf(header.getUnifiedDiff()));
+				int widgetOffset = viewer.modelOffset2WidgetOffset(mining.getPosition().offset);
+				int widgetLine = viewer.getTextWidget().getLineAtOffset(widgetOffset);
+				int height = annotation.getHeight(gc);
+				viewer.getTextWidget().setLineVerticalIndent(widgetLine, height);
+				for (int topLine : new int[] { 0, widgetLine }) {
+					viewer.getTextWidget().setTopIndex(topLine);
+					int sourceY = viewer.getTextWidget().getLocationAtOffset(widgetOffset).y;
+					Point painted = mining.draw(gc, viewer.getTextWidget(), null, 0, sourceY - height);
+					assertEquals(height, painted.y, "the mining must end before its numbered source line");
+					assertEquals(height, annotation.getHeight(), "reservation must also work without a GC");
+				}
+				header.getAction().accept(null);
+				StyledText overlay = (StyledText) viewer.getTextWidget().getChildren()[0];
+				assertEquals(header.getRawLabel(), overlay.getText(), "invisible layout rows must not enter copied text");
+				assertThat(overlay.getLinePixel(overlay.getLineCount())).isLessThanOrEqualTo(height);
+				overlay.dispose();
+			}
+			assertEquals(43, document.getLineOfOffset(diffs.get(3).leftStart) + 1, "the removed line stays at 43");
+			assertEquals("", diffs.get(4).leftStr, "the final block is an insertion above the unchanged closing brace");
+		} finally {
+			minings.forEach(ICodeMining::dispose);
+			gc.dispose();
+			image.dispose();
+			viewer.getTextWidget().setFont(null);
+			font.dispose();
+		}
+	}
+
+	@Test
+	public void testClickOverlayIsReadOnlyAndUsesWhitespaceCharacterPainter() throws Exception {
+		switchToDocument(new Document("line 0\nline 1 changed"));
+		IStatus status = UnifiedDiffManager.open(viewer, document, model, null, "line 0\nline 1\n", MODE, null,
+				null, null, null, MergeViewerContentProvider.LEFT_CONTRIBUTOR,
+				MergeViewerContentProvider.RIGHT_CONTRIBUTOR, true, CONTEXT_LINES);
+		assertTrue(status.isOK(), "open() should succeed: " + status);
+
+		UnifiedDiffFooterCodeMining footer = footerMining();
+		Color deletionColor = new Color(display, 255, 255, 255);
+		Color detailedDiffColor = new Color(display, 44, 55, 66);
+		UnifiedDiffFooterCodeMining paintingFooter = new UnifiedDiffFooterCodeMining(document, provider,
+				footer.getUnifiedDiff(), 4, deletionColor, detailedDiffColor, null, viewer);
+		Image image = new Image(display, 300, 100);
+		IPreferenceStore store = EditorsUI.getPreferenceStore();
+		boolean oldShowWhitespace = store.getBoolean(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS);
+		try {
+			draw(paintingFooter, image);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, true);
+			paintingFooter.getAction().accept(null);
+
+			Control[] children = viewer.getTextWidget().getChildren();
+			assertThat(children).as("clicking the mining creates an overlay").hasSize(1);
+			assertThat(children[0].getTypedListeners(SWT.Paint, WhitespaceCharacterPainter.class))
+					.as("the overlay uses JFace's whitespace painter").hasSize(1);
+			StyledText overlay = (StyledText) children[0];
+			String text = overlay.getText();
+			assertThat(text).isNotEmpty();
+			overlay.setSelection(0, text.length());
+			assertEquals(text, overlay.getSelectionText(), "the mining text remains selectable for copying");
+			Event typing = new Event();
+			typing.character = 'x';
+			typing.keyCode = 'x';
+			overlay.notifyListeners(SWT.KeyDown, typing);
+			assertEquals(text, overlay.getText(), "typing must not replace the selected mining text");
+			Event deletion = new Event();
+			deletion.character = SWT.BS;
+			deletion.keyCode = SWT.BS;
+			overlay.notifyListeners(SWT.KeyDown, deletion);
+			assertEquals(text, overlay.getText(), "deleting must not remove the selected mining text");
+
+			new HideAllDiffsRunnable(viewer, model).run();
+			assertTrue(overlay.isDisposed(), "Hide All Diffs must close the click-through overlay");
+		} finally {
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, oldShowWhitespace);
+			for (Control child : viewer.getTextWidget().getChildren()) {
+				child.dispose();
+			}
+			image.dispose();
+			paintingFooter.dispose();
+			deletionColor.dispose();
+			detailedDiffColor.dispose();
+		}
+	}
+
+	private void draw(ICodeMining mining, Image image) {
+		GC gc = new GC(image);
+		try {
+			mining.draw(gc, viewer.getTextWidget(), null, 0, 0);
+		} finally {
+			gc.dispose();
+		}
+	}
+
+	private UnifiedDiffFooterCodeMining footerMining() throws Exception {
+		for (ICodeMining mining : provide()) {
+			if (mining instanceof UnifiedDiffFooterCodeMining footer) {
+				return footer;
+			}
+		}
+		return fail("a footer mining must be present");
+	}
+
+	private UnifiedDiffLineHeaderCodeMining headerMining() throws Exception {
+		for (ICodeMining mining : provide()) {
+			if (mining instanceof UnifiedDiffLineHeaderCodeMining header) {
+				return header;
+			}
+		}
+		return fail("a line-header mining must be present");
+	}
+
+	private static int differentPixels(Image first, Image second) {
+		return differentPixels(first, second, 0, first.getBounds().height);
+	}
+
+	private static int differentPixels(Image first, Image second, int yTop, int yBottom) {
+		ImageData firstData = first.getImageData();
+		ImageData secondData = second.getImageData();
+		int differences = 0;
+		for (int x = 0; x < firstData.width; x++) {
+			for (int y = Math.max(0, yTop); y < Math.min(firstData.height, yBottom); y++) {
+				RGB firstRgb = firstData.palette.getRGB(firstData.getPixel(x, y));
+				RGB secondRgb = secondData.palette.getRGB(secondData.getPixel(x, y));
+				if (!firstRgb.equals(secondRgb)) {
+					differences++;
+				}
+			}
+		}
+		return differences;
+	}
+
+	private static int colorRunsInBand(Image image, Color color, int yTop, int yBottom) {
+		ImageData data = image.getImageData();
+		RGB target = color.getRGB();
+		int runs = 0;
+		boolean previousColumnMatches = false;
+		for (int x = 0; x < data.width; x++) {
+			boolean columnMatches = false;
+			for (int y = Math.max(0, yTop); y < Math.min(data.height, yBottom); y++) {
+				RGB rgb = data.palette.getRGB(data.getPixel(x, y));
+				if (Math.abs(rgb.red - target.red) <= 2 && Math.abs(rgb.green - target.green) <= 2
+						&& Math.abs(rgb.blue - target.blue) <= 2) {
+					columnMatches = true;
+					break;
+				}
+			}
+			if (columnMatches && !previousColumnMatches) {
+				runs++;
+			}
+			previousColumnMatches = columnMatches;
+		}
+		return runs;
+	}
+
 	/**
 	 * Returns the rightmost column in {@code [yTop, yBottom)} holding
 	 * {@code target}, or {@code -1}. Matches with a small tolerance against
@@ -587,11 +1835,23 @@ public class UnifiedDiffCodeMiningProviderTest {
 	 * A test configuration that colors all text and renders {@code public} in bold.
 	 */
 	private static SourceViewerConfiguration syntaxColoringConfiguration() {
+		return syntaxColoringConfiguration(null);
+	}
+
+	private static SourceViewerConfiguration syntaxColoringConfiguration(List<String> scannedDocuments) {
 		return new SourceViewerConfiguration() {
 			@Override
 			public IPresentationReconciler getPresentationReconciler(ISourceViewer sourceViewer) {
 				PresentationReconciler reconciler = new PresentationReconciler();
-				RuleBasedScanner scanner = new RuleBasedScanner();
+				RuleBasedScanner scanner = new RuleBasedScanner() {
+					@Override
+					public void setRange(IDocument scannedDocument, int offset, int length) {
+						if (scannedDocuments != null) {
+							scannedDocuments.add(scannedDocument.get());
+						}
+						super.setRange(scannedDocument, offset, length);
+					}
+				};
 				Color fg = Display.getCurrent().getSystemColor(SWT.COLOR_DARK_BLUE);
 				scanner.setDefaultReturnToken(new Token(new TextAttribute(fg)));
 				WordRule publicKeyword = new WordRule(new IWordDetector() {
@@ -632,6 +1892,24 @@ public class UnifiedDiffCodeMiningProviderTest {
 		}
 	}
 
+	private static final class CountingAnnotationModel extends AnnotationModel {
+		private int iteratorCalls;
+
+		@Override
+		public Iterator<Annotation> getAnnotationIterator() {
+			iteratorCalls++;
+			return super.getAnnotationIterator();
+		}
+
+		int getIteratorCalls() {
+			return iteratorCalls;
+		}
+
+		void resetIteratorCalls() {
+			iteratorCalls = 0;
+		}
+	}
+
 	private void installCodeMinings(ICodeMiningProvider... providers) {
 		viewer.setCodeMiningProviders(providers);
 		AnnotationPainter painter = new AnnotationPainter(viewer, null);
@@ -640,7 +1918,12 @@ public class UnifiedDiffCodeMiningProviderTest {
 	}
 
 	private IStatus open(String source) {
-		return UnifiedDiffManager.open(viewer, document, model, null, source, MODE, null, null, null, true,
+		return open(source, MODE);
+	}
+
+	private IStatus open(String source, UnifiedDiffMode mode) {
+		return UnifiedDiffManager.open(viewer, document, model, null, source, mode, null, null, null, null,
+				MergeViewerContentProvider.LEFT_CONTRIBUTOR, MergeViewerContentProvider.RIGHT_CONTRIBUTOR, true,
 				CONTEXT_LINES);
 	}
 
@@ -763,6 +2046,19 @@ public class UnifiedDiffCodeMiningProviderTest {
 		return fail("no mining is attached for the diff on line " + diff.leftStart);
 	}
 
+	private boolean hasAnnotationCovering(String typeSuffix, int offset) {
+		for (Iterator<Annotation> it = model.getAnnotationIterator(); it.hasNext();) {
+			Annotation annotation = it.next();
+			Position position = model.getPosition(annotation);
+			String type = annotation.getType();
+			if (type != null && type.endsWith(typeSuffix) && position != null && position.getOffset() <= offset
+					&& offset < position.getOffset() + position.getLength()) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	private List<Position> collapsedRegions() {
 		List<Position> result = new ArrayList<>();
 		ProjectionAnnotationModel projectionModel = viewer.getProjectionAnnotationModel();
@@ -832,9 +2128,13 @@ public class UnifiedDiffCodeMiningProviderTest {
 	 * the old document, connects it to the new one, and re-wires the viewer.
 	 */
 	private void switchToDocument(IDocument newDocument) {
+		switchToDocument(newDocument, new AnnotationModel());
+	}
+
+	private void switchToDocument(IDocument newDocument, IAnnotationModel newModel) {
 		DocumentUndoManagerRegistry.disconnect(document);
 		document = newDocument;
-		model = new AnnotationModel();
+		model = newModel;
 		viewer.setDocument(document, model);
 		DocumentUndoManagerRegistry.connect(document);
 		installCodeMinings(provider);

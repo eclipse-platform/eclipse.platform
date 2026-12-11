@@ -27,6 +27,7 @@ import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.stream.Stream;
 
+import org.eclipse.compare.ICompareFilter;
 import org.eclipse.compare.contentmergeviewer.IIgnoreWhitespaceContributor;
 import org.eclipse.compare.contentmergeviewer.ITokenComparator;
 import org.eclipse.compare.contentmergeviewer.TokenComparator;
@@ -38,6 +39,10 @@ import org.eclipse.compare.rangedifferencer.RangeDifferencer;
 import org.eclipse.compare.unifieddiff.UnifiedDiff.IgnoreWhitespaceContributorFactory;
 import org.eclipse.compare.unifieddiff.UnifiedDiff.TokenComparatorFactory;
 import org.eclipse.compare.unifieddiff.UnifiedDiff.ToolbarAction;
+import org.eclipse.compare.unifieddiff.UnifiedDiffEvent;
+import org.eclipse.compare.unifieddiff.UnifiedDiffEventListener;
+import org.eclipse.compare.unifieddiff.UnifiedDiffHunk;
+import org.eclipse.compare.unifieddiff.UnifiedDiffHunk.Resolution;
 import org.eclipse.compare.unifieddiff.UnifiedDiffMode;
 import org.eclipse.compare.unifieddiff.internal.UnifiedDiffCodeMiningProvider.UnifiedDiffLineHeaderCodeMining;
 import org.eclipse.core.resources.IFile;
@@ -57,16 +62,24 @@ import org.eclipse.jface.action.IAction;
 import org.eclipse.jface.action.IContributionItem;
 import org.eclipse.jface.action.Separator;
 import org.eclipse.jface.action.ToolBarManager;
+import org.eclipse.jface.commands.ActionHandler;
 import org.eclipse.jface.layout.GridDataFactory;
 import org.eclipse.jface.layout.GridLayoutFactory;
+import org.eclipse.jface.preference.PreferenceConverter;
 import org.eclipse.jface.resource.ImageDescriptor;
 import org.eclipse.jface.resource.JFaceResources;
 import org.eclipse.jface.text.BadLocationException;
 import org.eclipse.jface.text.Document;
+import org.eclipse.jface.text.DocumentEvent;
 import org.eclipse.jface.text.IDocument;
 import org.eclipse.jface.text.IDocumentExtension4;
+import org.eclipse.jface.text.IDocumentListener;
+import org.eclipse.jface.text.ITextSelection;
+import org.eclipse.jface.text.IRegion;
 import org.eclipse.jface.text.ITextViewer;
+import org.eclipse.jface.text.ITextViewerExtension5;
 import org.eclipse.jface.text.Position;
+import org.eclipse.jface.text.Region;
 import org.eclipse.jface.text.codemining.ICodeMining;
 import org.eclipse.jface.text.source.Annotation;
 import org.eclipse.jface.text.source.AnnotationModel;
@@ -82,7 +95,9 @@ import org.eclipse.jface.text.source.inlined.AbstractInlinedAnnotation;
 import org.eclipse.jface.text.source.projection.ProjectionAnnotation;
 import org.eclipse.jface.text.source.projection.ProjectionAnnotationModel;
 import org.eclipse.jface.text.source.projection.ProjectionViewer;
+import org.eclipse.osgi.util.NLS;
 import org.eclipse.swt.SWT;
+import org.eclipse.swt.custom.StyleRange;
 import org.eclipse.swt.custom.StyledText;
 import org.eclipse.swt.events.ControlEvent;
 import org.eclipse.swt.events.ControlListener;
@@ -105,28 +120,49 @@ import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.ScrollBar;
 import org.eclipse.swt.widgets.ToolBar;
+import org.eclipse.text.undo.DocumentUndoEvent;
 import org.eclipse.text.undo.DocumentUndoManagerRegistry;
 import org.eclipse.text.undo.IDocumentUndoListener;
 import org.eclipse.text.undo.IDocumentUndoManager;
+import org.eclipse.ui.IActionBars;
 import org.eclipse.ui.IWorkbenchPart;
 import org.eclipse.ui.PlatformUI;
+import org.eclipse.ui.actions.ActionFactory;
+import org.eclipse.ui.contexts.IContextActivation;
+import org.eclipse.ui.contexts.IContextService;
+import org.eclipse.ui.handlers.IHandlerActivation;
+import org.eclipse.ui.handlers.IHandlerService;
+import org.eclipse.ui.editors.text.EditorsUI;
 import org.eclipse.ui.texteditor.ITextEditor;
+import org.eclipse.ui.texteditor.ITextEditorActionDefinitionIds;
 
 public class UnifiedDiffManager {
 
 	private static final String CURRENT_SELECTED_UNIFIED_DIFF_ANNO_KEY = "CURRENT_SELECTED_UNIFIED_DIFF_ANNO_KEY"; //$NON-NLS-1$
 	private static final String UNDO_LISTENER_KEY = "UNIFIED_DIFF_UNDO_LISTENER_KEY"; //$NON-NLS-1$
+	private static final String DOCUMENT_LISTENER_KEY = "UNIFIED_DIFF_DOCUMENT_LISTENER_KEY"; //$NON-NLS-1$
 	private static final String UNIFIED_DIFF_ANNOTATION_MODEL_LISTENER_KEY = "UNIFIED_DIFF_ANNOTATION_MODEL_LISTENER_KEY"; //$NON-NLS-1$
+	private static final String UNIFIED_DIFF_CONTEXT_ID = "org.eclipse.compare.unifiedDiffScope"; //$NON-NLS-1$
+	private static final String UNIFIED_DIFF_COMMAND_HANDLERS_KEY = "UNIFIED_DIFF_COMMAND_HANDLERS_KEY"; //$NON-NLS-1$
+	static final String ACCEPT_ALL_DIFFS_COMMAND_ID = "org.eclipse.compare.acceptAllDiffs"; //$NON-NLS-1$
+	static final String ACCEPT_CURRENT_DIFF_COMMAND_ID = "org.eclipse.compare.acceptCurrentDiff"; //$NON-NLS-1$
+	static final String HIDE_CURRENT_DIFF_COMMAND_ID = "org.eclipse.compare.hideCurrentDiff"; //$NON-NLS-1$
 	private static final String UNIFIED_DIFF_FOLD_LISTENER_KEY = "UNIFIED_DIFF_FOLD_LISTENER_KEY"; //$NON-NLS-1$
 	private static final String UNIFIED_DIFF_SHADOWED_FOLDS_KEY = "UNIFIED_DIFF_SHADOWED_FOLDS_KEY"; //$NON-NLS-1$
 	private static final String ADDITION_ANNO_TYPE = "org.eclipse.compare.unifieddiff.internal.addition"; //$NON-NLS-1$
 	private static final String DELETION_ANNO_TYPE = "org.eclipse.compare.unifieddiff.internal.deletion"; //$NON-NLS-1$
+	private static final String ADDITION_RULER_ANNO_TYPE = "org.eclipse.compare.unifieddiff.internal.addition.ruler"; //$NON-NLS-1$
+	private static final String DELETION_RULER_ANNO_TYPE = "org.eclipse.compare.unifieddiff.internal.deletion.ruler"; //$NON-NLS-1$
 	private static final String DETAILED_ADDITION_ANNO_TYPE = "org.eclipse.compare.unifieddiff.internal.detailedAddition"; //$NON-NLS-1$
 	private static final String DETAILED_DELETION_ANNO_TYPE = "org.eclipse.compare.unifieddiff.internal.detailedDeletion"; //$NON-NLS-1$
 	private static final String TOOLBAR_COMPOSITE_FOR_ONE_DIFF_KEY = "TOOLBAR_COMPOSITE_FOR_ONE_DIFF_KEY"; //$NON-NLS-1$
 	private static final String TOOLBAR_COMPOSITE_FOR_ALL_DIFFS_KEY = "TOOLBAR_COMPOSITE_FOR_ALL_DIFFS_KEY"; //$NON-NLS-1$
 	private static final String TOOLBAR_ACTION_PRESENTATIONS_KEY = "TOOLBAR_ACTION_PRESENTATIONS_KEY"; //$NON-NLS-1$
+	private static final String OPEN_REQUEST_KEY = "OPEN_REQUEST_KEY"; //$NON-NLS-1$
 	private static final Map<ITextViewer, List<UnifiedDiff>> diffsByViewer = new HashMap<>();
+	// The workspace file behind each viewer's document, so the accept/revert/undo
+	// actions can run validateEdit lazily, right before they modify the document.
+	private static final Map<ITextViewer, IFile> fileByViewer = new HashMap<>();
 
 	/**
 
@@ -146,6 +182,16 @@ public class UnifiedDiffManager {
 		return diffsByViewer.get(viewer);
 	}
 
+	private static Object beginOpenRequest(ITextViewer viewer) {
+		Object request = new Object();
+		viewer.getTextWidget().setData(OPEN_REQUEST_KEY, request);
+		return request;
+	}
+
+	private static boolean isCurrentOpenRequest(ITextViewer viewer, Object request) {
+		return viewer.getTextWidget().getData(OPEN_REQUEST_KEY) == request;
+	}
+
 	private static void setToolbarActionPresentations(ITextViewer viewer, ToolbarActionPresentations presentations) {
 		viewer.getTextWidget().setData(TOOLBAR_ACTION_PRESENTATIONS_KEY, presentations);
 	}
@@ -163,13 +209,36 @@ public class UnifiedDiffManager {
 	 * model, so the one installed on the viewer is used.
 	 */
 	public static IAnnotationModel annotationModelOf(ITextEditor editor) {
-		IAnnotationModel model = editor.getDocumentProvider().getAnnotationModel(editor.getEditorInput());
+		var provider = editor.getDocumentProvider();
+		IAnnotationModel model = provider != null ? provider.getAnnotationModel(editor.getEditorInput()) : null;
 		if (model != null) {
 			return model;
 		}
 		return editor.getAdapter(ITextViewer.class) instanceof ISourceViewer sourceViewer
 				? sourceViewer.getAnnotationModel()
 				: null;
+	}
+
+	public static void dispose(ITextEditor editor) {
+		ITextViewer viewer = editor.getAdapter(ITextViewer.class);
+		if (viewer == null) {
+			return;
+		}
+		StyledText textWidget = viewer.getTextWidget();
+		if (textWidget == null || textWidget.isDisposed()) {
+			return;
+		}
+		// Invalidate computations that yield to the UI event loop before installing
+		// their result, even when no diff has been displayed yet.
+		textWidget.setData(OPEN_REQUEST_KEY, null);
+		IAnnotationModel model = annotationModelOf(editor);
+		if (model != null) {
+			clearAll(viewer, model);
+		}
+		disposeUnifiedDiff(viewer, model, textWidget);
+		textWidget.setData(TOOLBAR_ACTION_PRESENTATIONS_KEY, null);
+		viewer.invalidateTextPresentation();
+		textWidget.redraw();
 	}
 
 	/**
@@ -186,16 +255,29 @@ public class UnifiedDiffManager {
 
 	public static IStatus open(ITextEditor editor, String source, UnifiedDiffMode mode, List<Action> additionalActions,
 			TokenComparatorFactory tokenComparatorFactory,
-			IgnoreWhitespaceContributorFactory ignoreWhitespaceContributorFactory, boolean ignoreWhiteSpace,
-			int foldContextLines) {
+			IgnoreWhitespaceContributorFactory ignoreWhitespaceContributorFactory, ICompareFilter[] compareFilters,
+			char leftContributor, char rightContributor, boolean ignoreWhiteSpace, int foldContextLines) {
 		return open(editor, source, mode, additionalActions, tokenComparatorFactory, ignoreWhitespaceContributorFactory,
-				ignoreWhiteSpace, foldContextLines, ToolbarActionPresentations.NONE);
+				compareFilters, leftContributor, rightContributor, ignoreWhiteSpace, foldContextLines,
+				ToolbarActionPresentations.NONE);
 	}
 
 	public static IStatus open(ITextEditor editor, String source, UnifiedDiffMode mode, List<Action> additionalActions,
 			TokenComparatorFactory tokenComparatorFactory,
-			IgnoreWhitespaceContributorFactory ignoreWhitespaceContributorFactory, boolean ignoreWhiteSpace,
+			IgnoreWhitespaceContributorFactory ignoreWhitespaceContributorFactory, ICompareFilter[] compareFilters,
+			char leftContributor, char rightContributor, boolean ignoreWhiteSpace,
 			int foldContextLines, ToolbarActionPresentations toolbarActionPresentations) {
+		return open(editor, source, mode, additionalActions, tokenComparatorFactory, ignoreWhitespaceContributorFactory,
+				compareFilters, leftContributor, rightContributor, ignoreWhiteSpace, foldContextLines,
+				toolbarActionPresentations, null);
+	}
+
+	public static IStatus open(ITextEditor editor, String source, UnifiedDiffMode mode, List<Action> additionalActions,
+			TokenComparatorFactory tokenComparatorFactory,
+			IgnoreWhitespaceContributorFactory ignoreWhitespaceContributorFactory, ICompareFilter[] compareFilters,
+			char leftContributor, char rightContributor, boolean ignoreWhiteSpace,
+			int foldContextLines, ToolbarActionPresentations toolbarActionPresentations,
+			UnifiedDiffEventListener eventListener) {
 		ITextViewer viewer = editor.getAdapter(ITextViewer.class);
 		IDocument leftDocument = editor.getDocumentProvider().getDocument(editor.getEditorInput());
 		IAnnotationModel editorModel = annotationModelOf(editor);
@@ -204,8 +286,119 @@ public class UnifiedDiffManager {
 			return Status.CANCEL_STATUS;
 		}
 		IFile file = editor.getEditorInput().getAdapter(IFile.class);
-		return open(viewer, leftDocument, model, file, source, mode, additionalActions, tokenComparatorFactory,
-				ignoreWhitespaceContributorFactory, ignoreWhiteSpace, foldContextLines, toolbarActionPresentations);
+		IStatus status = open(viewer, leftDocument, model, file, source, mode, additionalActions, tokenComparatorFactory,
+				ignoreWhitespaceContributorFactory, compareFilters, leftContributor, rightContributor, ignoreWhiteSpace,
+				foldContextLines, toolbarActionPresentations, eventListener);
+		if (status.isOK() && get(viewer) != null) {
+			registerCommandHandlers(editor, viewer, model);
+		}
+		return status;
+	}
+
+	private record UnifiedDiffCommandHandlers(IActionBars actionBars, IAction previousNext, IAction previousPrevious,
+			IAction previousNextAnnotation, IAction previousPreviousAnnotation, IHandlerService handlerService,
+			IHandlerActivation hideAllActivation, IHandlerActivation acceptAllActivation,
+			IHandlerActivation acceptCurrentActivation, IHandlerActivation hideCurrentActivation,
+			IContextService contextService, IContextActivation contextActivation) {
+		void dispose() {
+			actionBars.setGlobalActionHandler(ActionFactory.NEXT.getId(), previousNext);
+			actionBars.setGlobalActionHandler(ActionFactory.PREVIOUS.getId(), previousPrevious);
+			actionBars.setGlobalActionHandler(ITextEditorActionDefinitionIds.GOTO_NEXT_ANNOTATION,
+					previousNextAnnotation);
+			actionBars.setGlobalActionHandler(ITextEditorActionDefinitionIds.GOTO_PREVIOUS_ANNOTATION,
+					previousPreviousAnnotation);
+			if (handlerService != null) {
+				if (hideAllActivation != null) {
+					handlerService.deactivateHandler(hideAllActivation);
+				}
+				if (acceptAllActivation != null) {
+					handlerService.deactivateHandler(acceptAllActivation);
+				}
+				if (acceptCurrentActivation != null) {
+					handlerService.deactivateHandler(acceptCurrentActivation);
+				}
+				if (hideCurrentActivation != null) {
+					handlerService.deactivateHandler(hideCurrentActivation);
+				}
+			}
+			if (contextActivation != null && contextService != null) {
+				contextService.deactivateContext(contextActivation);
+			}
+			actionBars.updateActionBars();
+		}
+	}
+
+	private static void registerCommandHandlers(ITextEditor editor, ITextViewer viewer, IAnnotationModel model) {
+		StyledText textWidget = viewer.getTextWidget();
+		if (textWidget == null || textWidget.isDisposed()) {
+			return;
+		}
+		unregisterCommandHandlers(textWidget);
+		IActionBars actionBars = editor.getEditorSite().getActionBars();
+		if (actionBars == null) {
+			return;
+		}
+		IAction previousNext = actionBars.getGlobalActionHandler(ActionFactory.NEXT.getId());
+		IAction previousPrevious = actionBars.getGlobalActionHandler(ActionFactory.PREVIOUS.getId());
+		IAction previousNextAnnotation = actionBars
+				.getGlobalActionHandler(ITextEditorActionDefinitionIds.GOTO_NEXT_ANNOTATION);
+		IAction previousPreviousAnnotation = actionBars
+				.getGlobalActionHandler(ITextEditorActionDefinitionIds.GOTO_PREVIOUS_ANNOTATION);
+		IAction previousAction = createNavigationAction(ActionFactory.PREVIOUS.getCommandId(),
+				new PreviousRunnable(viewer, model, null));
+		IAction nextAction = createNavigationAction(ActionFactory.NEXT.getCommandId(), new NextRunnable(viewer, model, null));
+		IAction hideAllAction = createNavigationAction(HideAllDiffsRunnable.COMMAND_ID,
+				new HideAllDiffsRunnable(viewer, model));
+		IAction acceptAllAction = createNavigationAction(ACCEPT_ALL_DIFFS_COMMAND_ID,
+				new AcceptAllRunnable(viewer, model));
+		IAction acceptCurrentAction = createNavigationAction(ACCEPT_CURRENT_DIFF_COMMAND_ID,
+				() -> applyDiffRightStr(viewer, model));
+		IAction hideCurrentAction = createNavigationAction(HIDE_CURRENT_DIFF_COMMAND_ID,
+				() -> dismissCurrentDiff(viewer, model));
+		IHandlerService handlerService = editor.getSite().getService(IHandlerService.class);
+		IHandlerActivation hideAllActivation = handlerService == null ? null
+				: handlerService.activateHandler(HideAllDiffsRunnable.COMMAND_ID, new ActionHandler(hideAllAction));
+		IHandlerActivation acceptAllActivation = handlerService == null ? null
+				: handlerService.activateHandler(ACCEPT_ALL_DIFFS_COMMAND_ID, new ActionHandler(acceptAllAction));
+		IHandlerActivation acceptCurrentActivation = handlerService == null ? null
+				: handlerService.activateHandler(ACCEPT_CURRENT_DIFF_COMMAND_ID, new ActionHandler(acceptCurrentAction));
+		IHandlerActivation hideCurrentActivation = handlerService == null ? null
+				: handlerService.activateHandler(HIDE_CURRENT_DIFF_COMMAND_ID, new ActionHandler(hideCurrentAction));
+		IContextService contextService = editor.getSite().getService(IContextService.class);
+		IContextActivation contextActivation = contextService == null ? null
+				: contextService.activateContext(UNIFIED_DIFF_CONTEXT_ID);
+		actionBars.setGlobalActionHandler(ActionFactory.PREVIOUS.getId(), previousAction);
+		actionBars.setGlobalActionHandler(ActionFactory.NEXT.getId(), nextAction);
+		actionBars.setGlobalActionHandler(ITextEditorActionDefinitionIds.GOTO_PREVIOUS_ANNOTATION, previousAction);
+		actionBars.setGlobalActionHandler(ITextEditorActionDefinitionIds.GOTO_NEXT_ANNOTATION, nextAction);
+		actionBars.updateActionBars();
+		textWidget.setData(UNIFIED_DIFF_COMMAND_HANDLERS_KEY,
+				new UnifiedDiffCommandHandlers(actionBars, previousNext, previousPrevious, previousNextAnnotation,
+						previousPreviousAnnotation, handlerService, hideAllActivation, acceptAllActivation,
+						acceptCurrentActivation, hideCurrentActivation, contextService, contextActivation));
+	}
+
+	private static Action createNavigationAction(String actionDefinitionId, Runnable runnable) {
+		Action action = new Action() {
+			@Override
+			public void run() {
+				runnable.run();
+			}
+		};
+		action.setActionDefinitionId(actionDefinitionId);
+		return action;
+	}
+
+	private static void unregisterCommandHandlers(StyledText textWidget) {
+		if (textWidget == null) {
+			return;
+		}
+		UnifiedDiffCommandHandlers handlers = (UnifiedDiffCommandHandlers) textWidget
+				.getData(UNIFIED_DIFF_COMMAND_HANDLERS_KEY);
+		if (handlers != null) {
+			textWidget.setData(UNIFIED_DIFF_COMMAND_HANDLERS_KEY, null);
+			handlers.dispose();
+		}
 	}
 
 	/**
@@ -216,41 +409,66 @@ public class UnifiedDiffManager {
 	public static IStatus open(ITextViewer viewer, IDocument leftDocument, IAnnotationModel model, IFile file,
 			String source, UnifiedDiffMode mode, List<Action> additionalActions,
 			TokenComparatorFactory tokenComparatorFactory,
-			IgnoreWhitespaceContributorFactory ignoreWhitespaceContributorFactory, boolean ignoreWhiteSpace,
-			int foldContextLines) {
+			IgnoreWhitespaceContributorFactory ignoreWhitespaceContributorFactory, ICompareFilter[] compareFilters,
+			char leftContributor, char rightContributor, boolean ignoreWhiteSpace, int foldContextLines) {
 		return open(viewer, leftDocument, model, file, source, mode, additionalActions, tokenComparatorFactory,
-				ignoreWhitespaceContributorFactory, ignoreWhiteSpace, foldContextLines,
-				ToolbarActionPresentations.NONE);
+				ignoreWhitespaceContributorFactory, compareFilters, leftContributor, rightContributor, ignoreWhiteSpace,
+				foldContextLines, ToolbarActionPresentations.NONE);
 	}
 
 	public static IStatus open(ITextViewer viewer, IDocument leftDocument, IAnnotationModel model, IFile file,
 			String source, UnifiedDiffMode mode, List<Action> additionalActions,
 			TokenComparatorFactory tokenComparatorFactory,
-			IgnoreWhitespaceContributorFactory ignoreWhitespaceContributorFactory, boolean ignoreWhiteSpace,
+			IgnoreWhitespaceContributorFactory ignoreWhitespaceContributorFactory, ICompareFilter[] compareFilters,
+			char leftContributor, char rightContributor, boolean ignoreWhiteSpace,
 			int foldContextLines, ToolbarActionPresentations toolbarActionPresentations) {
+		return open(viewer, leftDocument, model, file, source, mode, additionalActions, tokenComparatorFactory,
+				ignoreWhitespaceContributorFactory, compareFilters, leftContributor, rightContributor, ignoreWhiteSpace,
+				foldContextLines, toolbarActionPresentations, null);
+	}
 
+	private static IStatus open(ITextViewer viewer, IDocument leftDocument, IAnnotationModel model, IFile file,
+			String source, UnifiedDiffMode mode, List<Action> additionalActions,
+			TokenComparatorFactory tokenComparatorFactory,
+			IgnoreWhitespaceContributorFactory ignoreWhitespaceContributorFactory, ICompareFilter[] compareFilters,
+			char leftContributor, char rightContributor, boolean ignoreWhiteSpace,
+			int foldContextLines, ToolbarActionPresentations toolbarActionPresentations,
+			UnifiedDiffEventListener eventListener) {
+
+		Object request = beginOpenRequest(viewer);
 		if (viewer instanceof ProjectionViewer pv) {
 			pv.doOperation(ProjectionViewer.EXPAND_ALL);
 			removeFoldAnnotations(pv);
 		}
 		clearAll(viewer, model);
-
 		IDocument rightDocument = new Document(source);
 
 		List<UnifiedDiff> unifiedDiffs;
 		try {
 			unifiedDiffs = computeDiffsWithProgress(leftDocument, rightDocument, mode, tokenComparatorFactory,
-					ignoreWhitespaceContributorFactory, ignoreWhiteSpace);
+					ignoreWhitespaceContributorFactory, compareFilters, leftContributor, rightContributor,
+					ignoreWhiteSpace);
 		} catch (OperationCanceledException | InterruptedException e) {
 			return CANCELED_BY_USER;
 		}
-		// call validateEdit before modifying the leftDocument; in read-only overlay
-		// mode the document is not modified, so skip the check to avoid prompting
-		// the user to make the file writable for a purely read-only diff
-		if (!UnifiedDiffMode.OVERLAY_READ_ONLY_MODE.equals(mode)) {
+		// busyCursorWhile yields to the UI event loop while it computes. A later
+		// open may therefore have already replaced this request; never let this
+		// stale computation clear or overwrite that newer diff.
+		if (!isCurrentOpenRequest(viewer, request)) {
+			return Status.OK_STATUS;
+		}
+		// REPLACE_MODE modifies the document right here (see below), so it validates
+		// the edit up front. The other modes only add annotations now; they modify the
+		// document later, from their accept/revert/undo actions, and validate the edit
+		// there (see validateEdit(ITextViewer)) so a read-only diff never prompts the
+		// user to make the file writable unless an actual change is applied.
+		if (UnifiedDiffMode.REPLACE_MODE.equals(mode)) {
 			if (file != null && !validateEdit(file)) {
 				return Status.CANCEL_STATUS;
 			}
+		}
+		for (UnifiedDiff unifiedDiff : unifiedDiffs) {
+			unifiedDiff.eventListener = eventListener;
 		}
 		Map<Annotation, UnifiedDiff> diffByAnno = new HashMap<>();
 		// When the model supports batch updates, stage annotations into a map and flush
@@ -276,8 +494,15 @@ public class UnifiedDiffManager {
 					Annotation myAnnotation = new UnifiedDiffAnnotation(mode, unifiedDiff);
 					Position position = new Position(unifiedDiff.leftStart, unifiedDiff.rightLength);
 					addOrStage.accept(myAnnotation, position);
+					AnnotationTypeAndText annoTypeAndText = createRulerAnnotationTypeAndText(mode, unifiedDiff);
+					Annotation rulerAnnotation = new UnifiedDiffRulerAnnotation(unifiedDiff, annoTypeAndText);
+					// A fresh Position is required: the annotation model registers each
+					// Position in the document's position category and shifts it on every
+					// document change. Sharing one instance would shift it twice and corrupt
+					// the offsets.
+					addOrStage.accept(rulerAnnotation, new Position(unifiedDiff.leftStart, unifiedDiff.rightLength));
 					for (var detailedDiff : unifiedDiff.detailedDiffs) {
-						if (detailedDiff.rightStr.trim().length() == 0) {
+						if (detailedDiff.rightLength == 0) {
 							continue;
 						}
 						Annotation detailedAnno = new DetailedDiffAnnotation(mode, unifiedDiff);
@@ -286,6 +511,7 @@ public class UnifiedDiffManager {
 						addOrStage.accept(detailedAnno, detailedPos);
 					}
 					diffByAnno.put(myAnnotation, unifiedDiff);
+					diffByAnno.put(rulerAnnotation, unifiedDiff);
 				} catch (BadLocationException e) {
 					error(e);
 				}
@@ -295,8 +521,13 @@ public class UnifiedDiffManager {
 				Annotation myAnnotation = new UnifiedDiffAnnotation(mode, unifiedDiff);
 				Position position = new Position(unifiedDiff.leftStart, unifiedDiff.leftLength);
 				addOrStage.accept(myAnnotation, position);
+				AnnotationTypeAndText annoTypeAndText = createRulerAnnotationTypeAndText(mode, unifiedDiff);
+				Annotation rulerAnnotation = new UnifiedDiffRulerAnnotation(unifiedDiff, annoTypeAndText);
+				// A fresh Position is required: see the comment in the REPLACE_MODE branch
+				// above.
+				addOrStage.accept(rulerAnnotation, new Position(unifiedDiff.leftStart, unifiedDiff.leftLength));
 				for (var detailedDiff : unifiedDiff.detailedDiffs) {
-					if (detailedDiff.leftStr.trim().length() == 0) {
+					if (detailedDiff.leftLength == 0) {
 						continue;
 					}
 					Annotation detailedAnno = new DetailedDiffAnnotation(mode, unifiedDiff);
@@ -305,6 +536,7 @@ public class UnifiedDiffManager {
 					addOrStage.accept(detailedAnno, detailedPos);
 				}
 				diffByAnno.put(myAnnotation, unifiedDiff);
+				diffByAnno.put(rulerAnnotation, unifiedDiff);
 			}
 		}
 		if (annotationsToAdd != null) {
@@ -312,6 +544,9 @@ public class UnifiedDiffManager {
 		}
 
 		UnifiedDiffManager.put(viewer, unifiedDiffs);
+		// Remember the file only now that the open succeeded, so a canceled open above
+		// does not leave a stale viewer -> file entry behind.
+		fileByViewer.put(viewer, file);
 		setToolbarActionPresentations(viewer, toolbarActionPresentations);
 		addPaintListener(viewer, model, mode);
 		addMouseMoveListener(viewer, model);
@@ -321,6 +556,7 @@ public class UnifiedDiffManager {
 		drawToolBarForAllDiffs(viewer, model, additionalActions, mode, toolbarActionPresentations);
 
 		addUndoListener(viewer, leftDocument, model);
+		addDocumentListener(viewer, leftDocument, model);
 		addAnnoModelChangeListener(viewer, model);
 
 		if (foldContextLines >= 0 && viewer instanceof ProjectionViewer pv) {
@@ -329,11 +565,27 @@ public class UnifiedDiffManager {
 
 		if (unifiedDiffs.size() > 0) {
 			runAfterRepaintFinished(viewer.getTextWidget(), () -> {
+				// The diff can be accepted or dismissed before its first paint. In
+				// that case the deferred selection must not access the now-empty list.
+				if (unifiedDiffs.isEmpty()) {
+					return;
+				}
 				Annotation firstAnno = getFirstAnnotationForUnifiedDiff(model, unifiedDiffs.get(0));
+				if (firstAnno == null) {
+					return;
+				}
 				selectAndRevealAnno(viewer, model, firstAnno);
 			});
 		}
 		return Status.OK_STATUS;
+	}
+
+	private static AnnotationTypeAndText createRulerAnnotationTypeAndText(UnifiedDiffMode mode,
+			UnifiedDiff unifiedDiff) {
+		DiffKind kind = diffKind(mode, unifiedDiff);
+		String annoType = kind == DiffKind.DELETION ? DELETION_RULER_ANNO_TYPE : ADDITION_RULER_ANNO_TYPE;
+		String text = createAnnotationText(mode, unifiedDiff, kind);
+		return new AnnotationTypeAndText(annoType, text);
 	}
 
 	/**
@@ -775,46 +1027,31 @@ public class UnifiedDiffManager {
 
 		@Override
 		public void modelChanged(AnnotationModelEvent event) {
-			Annotation[] annos = event.getRemovedAnnotations();
-			if (annos == null) {
+			Annotation[] annotations = event.getRemovedAnnotations();
+			if (annotations == null) {
 				return;
 			}
-			List<UnifiedDiff> unifiedDiffsToDelete = new ArrayList<>();
-			for (var anno : annos) {
-				UnifiedDiff unifiedDiff = getUnifiedDiffForAnno(anno);
-				if (unifiedDiff != null) {
-					unifiedDiffsToDelete.add(unifiedDiff);
+			List<ResolvedDiff> removedDiffs = new ArrayList<>();
+			for (Annotation annotation : annotations) {
+				// Line-header annotations belong to the code-mining framework and are
+				// routinely removed and recreated when it reconciles. Only removal of
+				// the primary diff annotation means that the user removed the hunk.
+				if (annotation instanceof UnifiedDiffAnnotation unifiedDiffAnnotation) {
+					Position position = event.getPositionOfRemovedAnnotation(annotation);
+					removedDiffs.add(new ResolvedDiff(unifiedDiffAnnotation.getUnifiedDiff(),
+							Resolution.MANUALLY_DELETED,
+							position == null ? null : new Position(position.offset, position.length), -1));
 				}
 			}
-			if (unifiedDiffsToDelete.size() > 0) {
+			if (!removedDiffs.isEmpty()) {
 				Display.getDefault().asyncExec(() -> {
-					UnifiedDiff currentToolbarUnifiedDiff = null;
-					Composite toolbarCompositeForOneDiff = getToolbarCompositeForOneDiff(tv.getTextWidget());
-					if (toolbarCompositeForOneDiff != null) {
-						var currentToolbarUnifiedDiffAnno = (Annotation) toolbarCompositeForOneDiff
-								.getData(CURRENT_SELECTED_UNIFIED_DIFF_ANNO_KEY);
-						currentToolbarUnifiedDiff = getUnifiedDiffForAnno(currentToolbarUnifiedDiffAnno);
+					List<ResolvedDiff> resolvedDiffs = new ArrayList<>();
+					for (ResolvedDiff removedDiff : removedDiffs) {
+						UnifiedDiff diff = removedDiff.diff();
+						resolvedDiffs.add(diff.eventPending || diff.eventNotified ? cleanupOnly(diff)
+								: prepareEvent(diff, removedDiff.resolution(), removedDiff.position()));
 					}
-					List<UnifiedDiff> container = null;
-					IAnnotationModel model = event.getAnnotationModel();
-					for (var unifiedDiff : unifiedDiffsToDelete) {
-						List<Annotation> annos1 = getAllAnnotationsForUnifiedDiff(model, unifiedDiff);
-						for (var lanno : annos1) {
-							model.removeAnnotation(lanno);
-						}
-						if (currentToolbarUnifiedDiff != null && currentToolbarUnifiedDiff.equals(unifiedDiff)) {
-							disposeToolbarForOneDiff(toolbarCompositeForOneDiff,
-									UnifiedDiffAnnotationmodelListener.this.tv);
-						}
-						unifiedDiff.container.remove(unifiedDiff);
-						container = unifiedDiff.container;
-					}
-					if (UnifiedDiffAnnotationmodelListener.this.tv instanceof ISourceViewerExtension5 ext) {
-						ext.updateCodeMinings();
-					}
-					if (container != null && container.size() == 0) {
-						disposeUnifiedDiff(UnifiedDiffAnnotationmodelListener.this.tv, model, tv.getTextWidget());
-					}
+					resolveManually(tv, event.getAnnotationModel(), resolvedDiffs);
 				});
 			}
 		}
@@ -830,13 +1067,15 @@ public class UnifiedDiffManager {
 	 */
 	private static List<UnifiedDiff> computeDiffsWithProgress(IDocument leftDocument, IDocument rightDocument,
 			UnifiedDiffMode mode, TokenComparatorFactory tokenComparatorFactory,
-			IgnoreWhitespaceContributorFactory ignoreWhitespaceContributorFactory, boolean ignoreWhiteSpace)
+			IgnoreWhitespaceContributorFactory ignoreWhitespaceContributorFactory, ICompareFilter[] compareFilters,
+			char leftContributor, char rightContributor, boolean ignoreWhiteSpace)
 			throws InterruptedException {
 		List<List<UnifiedDiff>> computed = new ArrayList<>(1);
 		try {
 			PlatformUI.getWorkbench().getProgressService()
 					.busyCursorWhile(monitor -> computed.add(computeDiffs(leftDocument, rightDocument, mode,
-							tokenComparatorFactory, ignoreWhitespaceContributorFactory, ignoreWhiteSpace, monitor)));
+							tokenComparatorFactory, ignoreWhitespaceContributorFactory, compareFilters, leftContributor,
+							rightContributor, ignoreWhiteSpace, monitor)));
 		} catch (InvocationTargetException e) {
 			error(e);
 			return List.of();
@@ -846,21 +1085,23 @@ public class UnifiedDiffManager {
 
 	private static List<UnifiedDiff> computeDiffs(IDocument leftDocument, IDocument rightDocument, UnifiedDiffMode mode,
 			TokenComparatorFactory tokenComparatorFactory,
-			IgnoreWhitespaceContributorFactory ignoreWhitespaceContributorFactory, boolean ignoreWhiteSpace,
-			IProgressMonitor monitor) {
+			IgnoreWhitespaceContributorFactory ignoreWhitespaceContributorFactory, ICompareFilter[] compareFilters,
+			char leftContributor, char rightContributor, boolean ignoreWhiteSpace, IProgressMonitor monitor) {
 		DocLineComparator left = null, right = null;
 		Optional<IIgnoreWhitespaceContributor> lDocIgnonerWhitespaceContributor = Optional.empty();
 		Optional<IIgnoreWhitespaceContributor> rDocIgnonreWhitespaceContributor = Optional.empty();
 		if (ignoreWhitespaceContributorFactory != null) {
 			lDocIgnonerWhitespaceContributor = ignoreWhitespaceContributorFactory.apply(leftDocument);
-			left = new DocLineComparator(leftDocument, null, ignoreWhiteSpace, null, '?',
+			left = new DocLineComparator(leftDocument, null, ignoreWhiteSpace, compareFilters, leftContributor,
 					lDocIgnonerWhitespaceContributor);
 			rDocIgnonreWhitespaceContributor = ignoreWhitespaceContributorFactory.apply(rightDocument);
-			right = new DocLineComparator(rightDocument, null, ignoreWhiteSpace, null, '?',
+			right = new DocLineComparator(rightDocument, null, ignoreWhiteSpace, compareFilters, rightContributor,
 					rDocIgnonreWhitespaceContributor);
 		} else {
-			left = new DocLineComparator(leftDocument, null, ignoreWhiteSpace);
-			right = new DocLineComparator(rightDocument, null, ignoreWhiteSpace);
+			left = new DocLineComparator(leftDocument, null, ignoreWhiteSpace, compareFilters, leftContributor,
+					Optional.empty());
+			right = new DocLineComparator(rightDocument, null, ignoreWhiteSpace, compareFilters, rightContributor,
+					Optional.empty());
 		}
 		List<UnifiedDiff> unifiedDiffs = new ArrayList<>();
 		SubMonitor progress = SubMonitor.convert(monitor, CompareMessages.UnifiedDiff_computing, 100);
@@ -933,10 +1174,6 @@ public class UnifiedDiffManager {
 						int detailedRightEnd = getTokenEnd(r, detailedDiff.rightStart(), detailedDiff.rightLength());
 						String detailedDiffRightDiffSource = rightDiffSource.substring(detailedRightStart,
 								detailedRightEnd);
-						if (detailedLeftDiffSource.trim().length() == 0
-								&& detailedDiffRightDiffSource.trim().length() == 0) {
-							continue;
-						}
 						diff.detailedDiffs.add(new UnifiedDiff(leftDocument, detailedLeftStart, detailedLeftEnd,
 								detailedLeftDiffSource, rightDocument, detailedRightStart, detailedRightEnd,
 								detailedDiffRightDiffSource, unifiedDiffs, mode));
@@ -973,6 +1210,129 @@ public class UnifiedDiffManager {
 		Platform.getLog(UnifiedDiffManager.class).error(e.getMessage(), e);
 	}
 
+	static record ResolvedDiff(UnifiedDiff diff, Resolution resolution, Position position, int line) {
+	}
+
+	static ResolvedDiff prepareEvent(UnifiedDiff diff, Resolution resolution, Position position) {
+		diff.eventPending = true;
+		Position eventPosition = position == null ? null : new Position(position.offset, position.length);
+		int offset = eventPosition != null ? eventPosition.offset : diff.leftStart;
+		return new ResolvedDiff(diff, resolution, eventPosition, lineOf(diff.left, offset));
+	}
+
+	private static ResolvedDiff cleanupOnly(UnifiedDiff diff) {
+		return new ResolvedDiff(diff, null, null, -1);
+	}
+
+	static void cancelEvent(ResolvedDiff resolved) {
+		if (!resolved.diff().eventNotified) {
+			resolved.diff().eventPending = false;
+		}
+	}
+
+	static void fireEvents(List<ResolvedDiff> resolvedDiffs) {
+		for (ResolvedDiff resolved : resolvedDiffs) {
+			if (resolved.resolution() != null) {
+				fireEvent(resolved.diff(), resolved.resolution(), resolved.position(), resolved.line());
+			}
+		}
+	}
+
+	static void fireAllEvents(List<ResolvedDiff> resolvedDiffs, ToolbarAction action) {
+		List<ResolvedDiff> completed = resolvedDiffs.stream().filter(resolved -> resolved.resolution() != null).toList();
+		if (completed.isEmpty()) {
+			return;
+		}
+		for (ResolvedDiff resolved : completed) {
+			resolved.diff().eventPending = false;
+			resolved.diff().eventNotified = true;
+		}
+		UnifiedDiffEventListener listener = completed.get(0).diff().eventListener;
+		if (listener == null) {
+			return;
+		}
+		List<UnifiedDiffHunk> hunks = completed.stream().map(UnifiedDiffManager::hunkOf).toList();
+		try {
+			listener.unifiedDiffResolved(new UnifiedDiffEvent(action, hunks));
+		} catch (RuntimeException e) {
+			error(e);
+		}
+	}
+
+	static void fireEvent(UnifiedDiff diff, Resolution resolution, Position position) {
+		fireEvent(diff, resolution, position, -1);
+	}
+
+	private static void fireEvent(UnifiedDiff diff, Resolution resolution, Position position, int line) {
+		if (diff.eventNotified) {
+			return;
+		}
+		diff.eventPending = false;
+		diff.eventNotified = true;
+		UnifiedDiffEventListener listener = diff.eventListener;
+		if (listener == null) {
+			return;
+		}
+		try {
+			listener.unifiedDiffResolved(new UnifiedDiffEvent(null, List.of(hunkOf(diff, resolution, position, line))));
+		} catch (RuntimeException e) {
+			error(e);
+		}
+	}
+
+	private static UnifiedDiffHunk hunkOf(ResolvedDiff resolved) {
+		return hunkOf(resolved.diff(), resolved.resolution(), resolved.position(), resolved.line());
+	}
+
+	private static UnifiedDiffHunk hunkOf(UnifiedDiff diff, Resolution resolution, Position position, int line) {
+		int offset = position != null ? position.offset : diff.leftStart;
+		int length = position != null ? position.length : diff.leftLength;
+		if (line < 1) {
+			line = lineOf(diff.left, offset);
+		}
+		return new UnifiedDiffHunk(resolution, line, offset, length, diff.leftStr, diff.rightStr);
+	}
+
+	private static void resolveManually(ITextViewer tv, IAnnotationModel model, List<ResolvedDiff> resolvedDiffs) {
+		if (resolvedDiffs.isEmpty()) {
+			return;
+		}
+		StyledText textWidget = tv.getTextWidget();
+		Composite toolbarCompositeForOneDiff = getToolbarCompositeForOneDiff(textWidget);
+		UnifiedDiff currentToolbarUnifiedDiff = null;
+		if (toolbarCompositeForOneDiff != null) {
+			Annotation annotation = (Annotation) toolbarCompositeForOneDiff
+					.getData(CURRENT_SELECTED_UNIFIED_DIFF_ANNO_KEY);
+			currentToolbarUnifiedDiff = getUnifiedDiffForAnno(annotation);
+		}
+		for (ResolvedDiff resolved : resolvedDiffs) {
+			UnifiedDiff diff = resolved.diff();
+			if (!diff.container.remove(diff)) {
+				continue;
+			}
+			if (diff == currentToolbarUnifiedDiff) {
+				disposeToolbarForOneDiff(toolbarCompositeForOneDiff, tv);
+			}
+			removeAnnotations(model, getAllAnnotationsForUnifiedDiff(model, diff));
+		}
+		if (tv instanceof ISourceViewerExtension5 ext) {
+			ext.updateCodeMinings();
+		}
+		if (get(tv) != null && get(tv).isEmpty()) {
+			disposeUnifiedDiff(tv, model, textWidget);
+		}
+		fireEvents(resolvedDiffs);
+	}
+
+	private static int lineOf(IDocument document, int offset) {
+		try {
+			return document.getLineOfOffset(Math.max(0, Math.min(offset, document.getLength()))) + 1;
+		} catch (BadLocationException e) {
+			error(e);
+			return 1;
+		}
+	}
+
 	static final class UnifiedDiffAnnotation extends Annotation {
 		private final UnifiedDiff unifiedDiff;
 
@@ -985,6 +1345,22 @@ public class UnifiedDiffManager {
 
 		public UnifiedDiff getUnifiedDiff() {
 			return this.unifiedDiff;
+		}
+	}
+
+	private record AnnotationTypeAndText(String type, String text) {
+	}
+
+	private static final class UnifiedDiffRulerAnnotation extends Annotation {
+		private final UnifiedDiff unifiedDiff;
+
+		public UnifiedDiffRulerAnnotation(UnifiedDiff unifiedDiff, AnnotationTypeAndText annotationTypeAndText) {
+			super(annotationTypeAndText.type, false, annotationTypeAndText.text);
+			this.unifiedDiff = unifiedDiff;
+		}
+
+		public UnifiedDiff getUnifiedDiff() {
+			return unifiedDiff;
 		}
 	}
 
@@ -1003,6 +1379,88 @@ public class UnifiedDiffManager {
 		}
 	}
 
+	private static String createAnnotationText(UnifiedDiffMode mode, UnifiedDiff unifiedDiff, DiffKind kind) {
+		IDocument doc = unifiedDiff.left;
+		if (doc == null) {
+			return kind.text();
+		}
+		int offset = unifiedDiff.leftStart;
+		int length = UnifiedDiffMode.REPLACE_MODE.equals(mode) ? unifiedDiff.rightLength : unifiedDiff.leftLength;
+		try {
+			int docLength = doc.getLength();
+			int startOffset = Math.max(0, Math.min(offset, docLength));
+			int startLine = doc.getLineOfOffset(startOffset) + 1;
+			int endLine;
+			if (length > 0) {
+				int endOffset = Math.max(0, Math.min(offset + length - 1, docLength));
+				endLine = doc.getLineOfOffset(endOffset) + 1;
+			} else {
+				endLine = startLine;
+			}
+			endLine = Math.max(startLine, endLine);
+			if (startLine == endLine) {
+				return NLS.bind(kind.atLineText(), Integer.valueOf(startLine));
+			}
+			return NLS.bind(kind.fromLineToLineText(), Integer.valueOf(startLine), Integer.valueOf(endLine));
+		} catch (BadLocationException e) {
+			error(e);
+			return kind.text();
+		}
+	}
+
+	/**
+	 * Classifies a diff as an addition, deletion, or replacement so the ruler tick
+	 * gets the matching type, color, and tooltip wording (see
+	 * {@link #createRulerAnnotationTypeAndText}). The classification is relative to
+	 * the current document and the direction of the mode, not to the color the tick
+	 * ends up with: in REPLACE_MODE and REVERT_MODE the current document is on the
+	 * left, so an empty right side means the left has extra content and the diff is
+	 * an addition; in OVERLAY_MODE the perspective is reversed and the non-empty
+	 * right side is the addition.
+	 */
+	private static DiffKind diffKind(UnifiedDiffMode mode, UnifiedDiff unifiedDiff) {
+		boolean leftStringIsEmpty = unifiedDiff.leftStr == null || unifiedDiff.leftStr.trim().isEmpty();
+		boolean rightStringIsEmpty = unifiedDiff.rightStr == null || unifiedDiff.rightStr.trim().isEmpty();
+		if (!leftStringIsEmpty && !rightStringIsEmpty) {
+			return DiffKind.REPLACEMENT;
+		}
+		boolean addition = UnifiedDiffMode.REPLACE_MODE.equals(mode) || UnifiedDiffMode.REVERT_MODE.equals(mode)
+				? rightStringIsEmpty
+				: !rightStringIsEmpty;
+		return addition ? DiffKind.ADDITION : DiffKind.DELETION;
+	}
+
+	private enum DiffKind {
+		ADDITION(CompareMessages.UnifiedDiff_addition, CompareMessages.UnifiedDiff_additionAtLine,
+				CompareMessages.UnifiedDiff_additionFromLineToLine),
+		DELETION(CompareMessages.UnifiedDiff_deletion, CompareMessages.UnifiedDiff_deletionAtLine,
+				CompareMessages.UnifiedDiff_deletionFromLineToLine),
+		REPLACEMENT(CompareMessages.UnifiedDiff_replacement, CompareMessages.UnifiedDiff_replacementAtLine,
+				CompareMessages.UnifiedDiff_replacementFromLineToLine);
+
+		private final String text;
+		private final String atLineText;
+		private final String fromLineToLineText;
+
+		DiffKind(String text, String atLineText, String fromLineToLineText) {
+			this.text = text;
+			this.atLineText = atLineText;
+			this.fromLineToLineText = fromLineToLineText;
+		}
+
+		String text() {
+			return text;
+		}
+
+		String atLineText() {
+			return atLineText;
+		}
+
+		String fromLineToLineText() {
+			return fromLineToLineText;
+		}
+	}
+
 	private static void drawToolBarForAllDiffs(ITextViewer tv, IAnnotationModel model, List<Action> additionalActions,
 			UnifiedDiffMode mode, ToolbarActionPresentations presentations) {
 		StyledText tw = tv.getTextWidget();
@@ -1012,18 +1470,22 @@ public class UnifiedDiffManager {
 			if (!isReadOnly(diffs)) {
 				var acceptAll = new AcceptAllRunnable(tv, model);
 				addToolbarAction(tm, presentations.text(ToolbarAction.ACCEPT_ALL, acceptAll.getLabel()),
-						presentations.image(ToolbarAction.ACCEPT_ALL, AcceptAllRunnable.getImageDescriptor()), acceptAll);
+						presentations.image(ToolbarAction.ACCEPT_ALL, AcceptAllRunnable.getImageDescriptor()),
+						ACCEPT_ALL_DIFFS_COMMAND_ID, acceptAll);
 			}
 			var hideAll = new HideAllDiffsRunnable(tv, model);
 			addToolbarAction(tm, presentations.text(ToolbarAction.HIDE_ALL, hideAll.getLabel()),
-					presentations.image(ToolbarAction.HIDE_ALL, hideAll.getImageDescriptor()), hideAll);
+					presentations.image(ToolbarAction.HIDE_ALL, hideAll.getImageDescriptor()),
+					HideAllDiffsRunnable.COMMAND_ID, hideAll);
 		} else if (UnifiedDiffMode.REVERT_MODE.equals(mode)) {
-			var revertAll = new AcceptAllRunnable(tv, model);
+			var revertAll = new AcceptAllRunnable(tv, model, ToolbarAction.REVERT_ALL);
 			addToolbarAction(tm, presentations.text(ToolbarAction.REVERT_ALL, CompareMessages.UnifiedDiff_revert),
-					presentations.image(ToolbarAction.REVERT_ALL, AcceptAllRunnable.getUndoImageDescriptor()), revertAll);
+					presentations.image(ToolbarAction.REVERT_ALL, AcceptAllRunnable.getUndoImageDescriptor()),
+					ACCEPT_ALL_DIFFS_COMMAND_ID, revertAll);
 			var hideAll = new HideAllDiffsRunnable(tv, model);
 			addToolbarAction(tm, presentations.text(ToolbarAction.HIDE_ALL, hideAll.getLabel()),
-					presentations.image(ToolbarAction.HIDE_ALL, hideAll.getImageDescriptor()), hideAll);
+					presentations.image(ToolbarAction.HIDE_ALL, hideAll.getImageDescriptor()),
+					HideAllDiffsRunnable.COMMAND_ID, hideAll);
 		} else {
 			var keepAll = new KeepAllRunnable(tv, model);
 			addToolbarAction(tm, presentations.text(ToolbarAction.KEEP_ALL, keepAll.getLabel()),
@@ -1035,10 +1497,12 @@ public class UnifiedDiffManager {
 
 		var previous = new PreviousRunnable(tv, model, tm);
 		addToolbarAction(tm, presentations.text(ToolbarAction.PREVIOUS, previous.getLabel()),
-				presentations.image(ToolbarAction.PREVIOUS, previous.getImageDescriptor()), previous);
+				presentations.image(ToolbarAction.PREVIOUS, previous.getImageDescriptor()),
+				ActionFactory.PREVIOUS.getCommandId(), previous);
 		var next = new NextRunnable(tv, model, tm);
 		addToolbarAction(tm, presentations.text(ToolbarAction.NEXT, next.getLabel()),
-				presentations.image(ToolbarAction.NEXT, next.getImageDescriptor()), next);
+				presentations.image(ToolbarAction.NEXT, next.getImageDescriptor()),
+				ActionFactory.NEXT.getCommandId(), next);
 		if (additionalActions != null) {
 			for (var additionalAction : additionalActions) {
 				addToolbarAction(tm, additionalAction);
@@ -1100,6 +1564,7 @@ public class UnifiedDiffManager {
 			return;
 		}
 		StyledText tw = tv.getTextWidget();
+		unregisterCommandHandlers(tw);
 		removeAnnotationModelListener(model, tw);
 		for (UnifiedDiff diff : diffs1) {
 			for (Annotation annotation : getAllAnnotationsForUnifiedDiff(model, diff)) {
@@ -1120,6 +1585,9 @@ public class UnifiedDiffManager {
 	}
 
 	static void uncheckToolbarActionItems(ToolBarManager tm) {
+		if (tm == null) {
+			return;
+		}
 		IContributionItem[] items = tm.getItems();
 		if (items == null) {
 			return;
@@ -1158,45 +1626,108 @@ public class UnifiedDiffManager {
 	}
 
 	private static void applyDiffRightStr(ITextViewer tv, IAnnotationModel model) {
-		StyledText tw = tv.getTextWidget();
-		Composite toolbarCompositeForOneDiff = getToolbarCompositeForOneDiff(tw);
-		if (toolbarCompositeForOneDiff == null) {
-			return;
-		}
-		var anno = (Annotation) toolbarCompositeForOneDiff.getData(CURRENT_SELECTED_UNIFIED_DIFF_ANNO_KEY);
-		if (anno == null) {
-			return;
-		}
-		UnifiedDiff diff = getUnifiedDiffForAnno(anno);
+		UnifiedDiff diff = resolveCurrentDiff(tv, model);
 		if (diff == null) {
 			return;
 		}
+		if (!validateEdit(tv)) {
+			return;
+		}
+		applyDiffRightStr(tv, model, diff);
+	}
+
+	/**
+	 * Resolves the diff the per-diff actions ("Accept Current Diff") operate on.
+	 * Prefers the diff whose toolbar is currently open (mouse hover), and falls
+	 * back to the diff at the caret so the keyboard shortcut works without a
+	 * toolbar being shown.
+	 */
+	private static UnifiedDiff resolveCurrentDiff(ITextViewer tv, IAnnotationModel model) {
+		Composite toolbarCompositeForOneDiff = getToolbarCompositeForOneDiff(tv.getTextWidget());
+		if (toolbarCompositeForOneDiff != null) {
+			var anno = (Annotation) toolbarCompositeForOneDiff.getData(CURRENT_SELECTED_UNIFIED_DIFF_ANNO_KEY);
+			UnifiedDiff diff = getUnifiedDiffForAnno(anno);
+			if (diff != null) {
+				return diff;
+			}
+		}
+		return diffAtCaret(tv, model);
+	}
+
+	/**
+	 * The diff enclosing the caret, or the next diff after it, so that keyboard
+	 * acceptance targets the same diff the user navigated to with Next/Previous.
+	 */
+	private static UnifiedDiff diffAtCaret(ITextViewer tv, IAnnotationModel model) {
+		List<UnifiedDiff> diffs = get(tv);
+		if (diffs == null || diffs.isEmpty()) {
+			return null;
+		}
+		if (!(tv.getSelectionProvider().getSelection() instanceof ITextSelection sel)) {
+			return null;
+		}
+		int offset = sel.getOffset();
+		UnifiedDiff following = null;
+		for (UnifiedDiff diff : diffs) {
+			List<Annotation> annos = getAllAnnotationsForUnifiedDiff(model, diff);
+			Annotation min = getMinPositionAnno(model, annos);
+			if (min == null) {
+				continue;
+			}
+			Position pos = model.getPosition(min);
+			if (pos == null) {
+				continue;
+			}
+			if (offset >= pos.offset && offset <= pos.offset + pos.length) {
+				return diff;
+			}
+			if (pos.offset > offset && following == null) {
+				following = diff;
+			}
+		}
+		return following != null ? following : diffs.get(0);
+	}
+
+	private static void applyDiffRightStr(ITextViewer tv, IAnnotationModel model, UnifiedDiff diff) {
+		StyledText tw = tv.getTextWidget();
 		List<Annotation> annos = getAllAnnotationsForUnifiedDiff(model, diff);
 		List<Position> positions = new ArrayList<>();
 		List<String> replaceStrings = new ArrayList<>();
+		List<ResolvedDiff> resolvedDiffs = new ArrayList<>();
 		for (var lanno : annos) {
 			if (lanno instanceof UnifiedDiffAnnotation) {
 				Position pos = model.getPosition(lanno);
+				resolvedDiffs.add(prepareEvent(diff, Resolution.ACCEPTED, pos));
 				positions.add(pos);
 				replaceStrings.add(diff.rightStr);
 			}
-			model.removeAnnotation(lanno);
 		}
+		// The painter must see deleted headers when it clears their reserved height.
+		removeAnnotations(model, annos);
 		if (tv instanceof ISourceViewerExtension5 ext) {
 			ext.updateCodeMinings();
 		}
 		// we have to insert with delay because otherwise the line header code minings
 		// cannot be deleted
 		runAfterRepaintFinished(tw, () -> {
+			List<ResolvedDiff> completed = new ArrayList<>();
+			boolean replaced = false;
 			for (int i = positions.size() - 1; i >= 0; i--) {
 				Position pos = positions.get(i);
 				String replaceStr = replaceStrings.get(i);
 				try {
 					tv.getDocument().replace(pos.offset, pos.length, replaceStr);
+					completed.add(resolvedDiffs.get(i));
+					replaced = true;
 				} catch (BadLocationException e) {
+					cancelEvent(resolvedDiffs.get(i));
 					error(e);
 				}
 			}
+			if (replaced && tv instanceof ISourceViewerExtension5 ext) {
+				ext.updateCodeMinings();
+			}
+			fireEvents(completed);
 		});
 	}
 
@@ -1206,13 +1737,13 @@ public class UnifiedDiffManager {
 	 * (replace) toolbar actions.
 	 */
 	private static void dismissCurrentDiff(ITextViewer tv, IAnnotationModel model) {
+		UnifiedDiffCodeMiningProvider.closeOverlay(tv);
 		StyledText tw = tv.getTextWidget();
-		Composite toolbarCompositeForOneDiff = getToolbarCompositeForOneDiff(tw);
-		if (toolbarCompositeForOneDiff == null) {
+		UnifiedDiff diff = resolveCurrentDiff(tv, model);
+		if (diff == null) {
 			return;
 		}
-		var anno = (Annotation) toolbarCompositeForOneDiff.getData(CURRENT_SELECTED_UNIFIED_DIFF_ANNO_KEY);
-		UnifiedDiff diff = getUnifiedDiffForAnno(anno);
+		Composite toolbarCompositeForOneDiff = getToolbarCompositeForOneDiff(tw);
 		int idx = diff.container.indexOf(diff);
 		if (idx < 0) {
 			throw new IllegalStateException("UnifiedDiff not found in container"); //$NON-NLS-1$
@@ -1237,12 +1768,33 @@ public class UnifiedDiffManager {
 			}
 		}
 		diff.container.remove(diff);
-		List<Annotation> annos = getAllAnnotationsForUnifiedDiff(model, diff);
-		for (var lanno : annos) {
-			model.removeAnnotation(lanno);
+		List<Annotation> annotations = getAllAnnotationsForUnifiedDiff(model, diff);
+		Position position = null;
+		for (Annotation annotation : annotations) {
+			if (annotation instanceof UnifiedDiffAnnotation) {
+				position = model.getPosition(annotation);
+				break;
+			}
 		}
+		ResolvedDiff resolved = prepareEvent(diff,
+				UnifiedDiffMode.REPLACE_MODE.equals(diff.mode) ? Resolution.ACCEPTED
+						: Resolution.REJECTED,
+				position);
+		removeAnnotations(model, annotations);
 		if (tv instanceof ISourceViewerExtension5 ext) {
 			ext.updateCodeMinings();
+		}
+		fireEvents(List.of(resolved));
+	}
+
+	/**
+	 * Removes temporary unified-diff annotations after marking them deleted so that
+	 * line-header code minings reset their vertical indent.
+	 */
+	public static void removeAnnotations(IAnnotationModel model, List<? extends Annotation> annotations) {
+		for (Annotation annotation : annotations) {
+			annotation.markDeleted(true);
+			model.removeAnnotation(annotation);
 		}
 	}
 
@@ -1255,18 +1807,18 @@ public class UnifiedDiffManager {
 			if (!isReadOnly(diffs)) {
 				addToolbarAction(tm, presentations.text(ToolbarAction.ACCEPT, CompareMessages.UnifiedDiff_accept),
 						presentations.image(ToolbarAction.ACCEPT, AcceptAllRunnable.getImageDescriptor()),
-						() -> applyDiffRightStr(tv, model));
+						ACCEPT_CURRENT_DIFF_COMMAND_ID, () -> applyDiffRightStr(tv, model));
 			}
 			addToolbarAction(tm, presentations.text(ToolbarAction.HIDE, CompareMessages.UnifiedDiff_hideDiff),
 					presentations.image(ToolbarAction.HIDE, HideAllDiffsRunnable.getHideDiffImageDescriptor()),
-					() -> dismissCurrentDiff(tv, model));
+					HIDE_CURRENT_DIFF_COMMAND_ID, () -> dismissCurrentDiff(tv, model));
 		} else if (isRevert(diffs)) {
 			addToolbarAction(tm, presentations.text(ToolbarAction.REVERT, CompareMessages.UnifiedDiff_revert),
 					presentations.image(ToolbarAction.REVERT, AcceptAllRunnable.getUndoImageDescriptor()),
-					() -> applyDiffRightStr(tv, model));
+					ACCEPT_CURRENT_DIFF_COMMAND_ID, () -> applyDiffRightStr(tv, model));
 			addToolbarAction(tm, presentations.text(ToolbarAction.HIDE, CompareMessages.UnifiedDiff_hideDiff),
 					presentations.image(ToolbarAction.HIDE, HideAllDiffsRunnable.getHideDiffImageDescriptor()),
-					() -> dismissCurrentDiff(tv, model));
+					HIDE_CURRENT_DIFF_COMMAND_ID, () -> dismissCurrentDiff(tv, model));
 		} else {
 			addToolbarAction(tm, presentations.text(ToolbarAction.KEEP, CompareMessages.UnifiedDiff_keep),
 					presentations.image(ToolbarAction.KEEP, null), () -> dismissCurrentDiff(tv, model));
@@ -1280,6 +1832,9 @@ public class UnifiedDiffManager {
 				UnifiedDiff diff = getUnifiedDiffForAnno(anno);
 				int idx = diff.container.indexOf(diff);
 				if (idx < 0) {
+					return;
+				}
+				if (!validateEdit(tv)) {
 					return;
 				}
 				idx++;
@@ -1304,11 +1859,13 @@ public class UnifiedDiffManager {
 									"Multiple UnifiedDiffAdditionAnnotation for one UnifiedDiff found"); //$NON-NLS-1$
 						}
 						Position pos = model.getPosition(lanno);
+						ResolvedDiff resolved = prepareEvent(diff, Resolution.REJECTED, pos);
 						// we have to insert with delay because otherwise the line header code minings
 						// cannot be deleted
 						runAfterRepaintFinished(tw, () -> {
 							try {
 								tv.getDocument().replace(pos.offset, pos.length, diff.leftStr);
+								fireEvents(List.of(resolved));
 								if (nextAnno[0] != null) {
 									disposeToolbarForOneDiff(fToolbarShellForOneDiff, tv);
 									Position pos1 = model.getPosition(nextAnno[0]);
@@ -1317,6 +1874,7 @@ public class UnifiedDiffManager {
 									setToolbarLocationForOneDiff(tv, model, nextAnno[0]);
 								}
 							} catch (BadLocationException e) {
+								cancelEvent(resolved);
 								error(e);
 							}
 						});
@@ -1405,6 +1963,8 @@ public class UnifiedDiffManager {
 			return da.getUnifiedDiff();
 		} else if (anno instanceof UnifiedDiffAnnotation a) {
 			return a.getUnifiedDiff();
+		} else if (anno instanceof UnifiedDiffRulerAnnotation ra) {
+			return ra.getUnifiedDiff();
 		} else if (anno instanceof AbstractInlinedAnnotation inlineAnno) {
 			List<ICodeMining> minings = inlineAnno.getMinings();
 			if (minings.size() == 1 && minings.get(0) instanceof UnifiedDiffLineHeaderCodeMining idlhcm) {
@@ -1520,6 +2080,11 @@ public class UnifiedDiffManager {
 	}
 
 	private static void addToolbarAction(ToolBarManager tm, String text, ImageDescriptor image, Runnable runnable) {
+		addToolbarAction(tm, text, image, null, runnable);
+	}
+
+	private static void addToolbarAction(ToolBarManager tm, String text, ImageDescriptor image,
+			String actionDefinitionId, Runnable runnable) {
 		String tooltip = text;
 		Action action = null;
 		if (image != null) {
@@ -1540,6 +2105,7 @@ public class UnifiedDiffManager {
 			};
 		}
 		action.setToolTipText(tooltip);
+		action.setActionDefinitionId(actionDefinitionId);
 		var actionItem = new ActionContributionItem(action);
 		actionItem.setMode(ActionContributionItem.MODE_FORCE_TEXT);
 		tm.add(actionItem);
@@ -1566,6 +2132,7 @@ public class UnifiedDiffManager {
 			};
 		}
 		a.setToolTipText(action.getToolTipText());
+		a.setActionDefinitionId(action.getActionDefinitionId());
 		var actionItem = new ActionContributionItem(a);
 		actionItem.setMode(ActionContributionItem.MODE_FORCE_TEXT);
 		tm.add(actionItem);
@@ -1661,6 +2228,17 @@ public class UnifiedDiffManager {
 		}
 	}
 
+	private static Iterator<Annotation> annotationIterator(IAnnotationModel model, int offset, int length) {
+		if (model instanceof IAnnotationModelExtension2 ext) {
+			try {
+				return ext.getAnnotationIterator(offset, length, true, true);
+			} catch (IllegalArgumentException e) {
+				// fall back to the full iterator
+			}
+		}
+		return model.getAnnotationIterator();
+	}
+
 	private static Annotation getFirstAnnotationForUnifiedDiff(IAnnotationModel model, UnifiedDiff unifiedDiff) {
 		Iterator<Annotation> it = model.getAnnotationIterator();
 		while (it.hasNext()) {
@@ -1701,6 +2279,8 @@ public class UnifiedDiffManager {
 				doit = true;
 			}
 		} else if (ADDITION_ANNO_TYPE.equals(anno.getType()) || DELETION_ANNO_TYPE.equals(anno.getType())
+				|| ADDITION_RULER_ANNO_TYPE.equals(anno.getType())
+				|| DELETION_RULER_ANNO_TYPE.equals(anno.getType())
 				|| DETAILED_ADDITION_ANNO_TYPE.equals(anno.getType())
 				|| DETAILED_DELETION_ANNO_TYPE.equals(anno.getType())) {
 			doit = true;
@@ -1711,10 +2291,81 @@ public class UnifiedDiffManager {
 		return anno;
 	}
 
+	private static void addDocumentListener(ITextViewer tv, IDocument document, IAnnotationModel model) {
+		StyledText textWidget = tv.getTextWidget();
+		DocumentChangeListener existing = (DocumentChangeListener) textWidget.getData(DOCUMENT_LISTENER_KEY);
+		if (existing != null) {
+			if (existing.document == document) {
+				return;
+			}
+			existing.dispose();
+		}
+		DocumentChangeListener listener = new DocumentChangeListener(tv, model, document);
+		textWidget.setData(DOCUMENT_LISTENER_KEY, listener);
+		document.addDocumentListener(listener);
+	}
+
+	private static final class DocumentChangeListener implements IDocumentListener {
+		private final ITextViewer viewer;
+		private final IAnnotationModel model;
+		private final IDocument document;
+		private final List<ResolvedDiff> resolvedDiffs = new ArrayList<>();
+
+		DocumentChangeListener(ITextViewer viewer, IAnnotationModel model, IDocument document) {
+			this.viewer = viewer;
+			this.model = model;
+			this.document = document;
+		}
+
+		@Override
+		public void documentAboutToBeChanged(DocumentEvent event) {
+			if (event.getLength() == 0) {
+				return;
+			}
+			Iterator<Annotation> annotations = annotationIterator(model, event.getOffset(), event.getLength());
+			int changeEnd = event.getOffset() + event.getLength();
+			while (annotations.hasNext()) {
+				Annotation annotation = annotations.next();
+				if (!(annotation instanceof UnifiedDiffAnnotation unifiedDiffAnnotation)) {
+					continue;
+				}
+				Position position = model.getPosition(annotation);
+				boolean coversPosition = position != null && (position.length == 0
+						? event.getOffset() < position.offset && changeEnd > position.offset
+						: event.getOffset() <= position.offset && changeEnd >= position.offset + position.length);
+				if (coversPosition) {
+					UnifiedDiff diff = unifiedDiffAnnotation.getUnifiedDiff();
+					if (!diff.eventPending && !diff.eventNotified) {
+						ResolvedDiff resolved = prepareEvent(diff, Resolution.MANUALLY_DELETED, position);
+						resolvedDiffs.add(new ResolvedDiff(resolved.diff(), resolved.resolution(), resolved.position(),
+								lineOf(document, position.offset)));
+					}
+				}
+			}
+		}
+
+		@Override
+		public void documentChanged(DocumentEvent event) {
+			List<ResolvedDiff> changes = new ArrayList<>(resolvedDiffs);
+			resolvedDiffs.clear();
+			if (!changes.isEmpty()) {
+				Display.getDefault().asyncExec(() -> resolveManually(viewer, model, changes));
+			}
+		}
+
+		void dispose() {
+			document.removeDocumentListener(this);
+		}
+	}
+
 	private static void addUndoListener(ITextViewer tv, IDocument document, IAnnotationModel model) {
 		IDocumentUndoManager documentUndoManager = DocumentUndoManagerRegistry.getDocumentUndoManager(document);
 		var undoListener = (IDocumentUndoListener) event -> {
+			if ((event.getEventType() & DocumentUndoEvent.ABOUT_TO_UNDO) == 0) {
+				return;
+			}
 			UnifiedDiff toBeDeletedDiff = null;
+			Position toBeDeletedPosition = null;
 			Iterator<Annotation> it = model.getAnnotationIterator();
 			while (it.hasNext()) {
 				Annotation anno = getUnifiedDiffAnnotationFromIterator(it);
@@ -1722,10 +2373,11 @@ public class UnifiedDiffManager {
 					continue;
 				}
 				Position pos = model.getPosition(anno);
-				if (pos.offset == event.getOffset()) {
+				if (pos != null && pos.offset == event.getOffset()) {
 					UnifiedDiff diff = getUnifiedDiffForAnno(anno);
 					if (diff != null && diff.rightStr.equals(event.getPreservedText())) {
 						toBeDeletedDiff = diff;
+						toBeDeletedPosition = new Position(pos.offset, pos.length);
 						break;
 					}
 				}
@@ -1735,6 +2387,8 @@ public class UnifiedDiffManager {
 			}
 			// delete the uni diff
 			List<Annotation> all = getAllAnnotationsForUnifiedDiff(model, toBeDeletedDiff);
+			ResolvedDiff resolved = prepareEvent(toBeDeletedDiff, Resolution.REJECTED,
+					toBeDeletedPosition);
 			for (var lanno : all) {
 				model.removeAnnotation(lanno);
 			}
@@ -1745,6 +2399,7 @@ public class UnifiedDiffManager {
 			if (toBeDeletedDiff.container.isEmpty()) {
 				disposeUnifiedDiff(tv, model, tv.getTextWidget());
 			}
+			Display.getDefault().asyncExec(() -> fireEvents(List.of(resolved)));
 		};
 		tv.getTextWidget().setData(UNDO_LISTENER_KEY, undoListener);
 		documentUndoManager.addDocumentUndoListener(undoListener);
@@ -1753,6 +2408,7 @@ public class UnifiedDiffManager {
 	static void disposeUnifiedDiff(ITextViewer tv, IAnnotationModel model, StyledText tw) {
 		disposeToolbarForOneDiff(getToolbarCompositeForOneDiff(tw), tv);
 		disposeToolbarForAllDiffs(getToolbarCompositeForAllDiffs(tw), tv);
+		unregisterCommandHandlers(tw);
 		var undoListener = (IDocumentUndoListener) tw.getData(UNDO_LISTENER_KEY);
 		if (undoListener != null) {
 			tw.setData(UNDO_LISTENER_KEY, null);
@@ -1762,9 +2418,15 @@ public class UnifiedDiffManager {
 				documentUndoManager.removeDocumentUndoListener(undoListener);
 			}
 		}
+		var documentListener = (DocumentChangeListener) tw.getData(DOCUMENT_LISTENER_KEY);
+		if (documentListener != null) {
+			tw.setData(DOCUMENT_LISTENER_KEY, null);
+			documentListener.dispose();
+		}
 		removeAnnotationModelListener(model, tw);
 
 		diffsByViewer.remove(tv);
+		fileByViewer.remove(tv);
 
 		if (tw == null || tw.isDisposed()) {
 			// SWT removes listeners automatically when the widget is disposed
@@ -1803,12 +2465,14 @@ public class UnifiedDiffManager {
 		w.addPaintListener(new UnifiedDiffPaintListener(viewer, model, mode));
 	}
 
-	private static class UnifiedDiffPaintListener implements PaintListener {
+	private static class UnifiedDiffPaintListener implements PaintListener, DisposeListener {
 
 		private final IAnnotationModel model;
 		private final ITextViewer viewer;
 		private final Color additionBackgroundColor;
 		private final Color borderColor;
+		private final Color detailedAdditionBackgroundColor;
+		private final Color detailedDeletionBackgroundColor;
 		private final StyledText w;
 
 		public UnifiedDiffPaintListener(ITextViewer viewer, IAnnotationModel model, UnifiedDiffMode mode) {
@@ -1825,9 +2489,19 @@ public class UnifiedDiffManager {
 			RGB interpolated = UnifiedDiffCodeMiningProvider.interpolate(color, background, 0.9);
 			this.additionBackgroundColor = new Color(interpolated);
 			this.borderColor = new Color(UnifiedDiffText.borderColor(color, background));
+			this.detailedAdditionBackgroundColor = new Color(PreferenceConverter.getColor(EditorsUI.getPreferenceStore(),
+					"detailedInlineDiffColor")); //$NON-NLS-1$
+			this.detailedDeletionBackgroundColor = new Color(PreferenceConverter.getColor(EditorsUI.getPreferenceStore(),
+					"detailedDeletionInlineDiffColor")); //$NON-NLS-1$
+			w.addDisposeListener(this);
 		}
 
 		void dispose() {
+			if (!w.isDisposed()) {
+				w.removeDisposeListener(this);
+			}
+			detailedAdditionBackgroundColor.dispose();
+			detailedDeletionBackgroundColor.dispose();
 			if (additionBackgroundColor != null && !additionBackgroundColor.isDisposed()) {
 				additionBackgroundColor.dispose();
 			}
@@ -1837,34 +2511,65 @@ public class UnifiedDiffManager {
 		}
 
 		@Override
+		public void widgetDisposed(DisposeEvent e) {
+			dispose();
+		}
+
+		private record PaintRange(int offset, int length, Color background) {
+		}
+
+		@Override
 		public void paintControl(PaintEvent e) {
+			// Reuse the provider's cached whitespace config instead of re-reading the
+			// store on every repaint; tabWidth is irrelevant to the line delimiters, so
+			// -1 returns the cached instance directly without allocating a stamped copy.
+			UnifiedDiffCodeMiningProvider.WhitespaceConfig whitespace = UnifiedDiffCodeMiningProvider
+					.readWhitespaceConfig(-1);
+			boolean showCarriageReturn = whitespace != null && whitespace.showCarriageReturn();
+			boolean showLineFeed = whitespace != null && whitespace.showLineFeed();
+			int whitespaceAlpha = whitespace != null ? whitespace.alpha() : 0;
 			Rectangle bounds = this.w.getBounds();
 			// Only the damaged lines: getTextBounds lays out every line it is asked for,
 			// so touching every hunk would make each repaint O(document).
 			int firstDamagedLine = this.w.getLineIndex(e.y);
 			int lastDamagedLine = this.w.getLineIndex(e.y + e.height);
+			List<PaintRange> bands = new ArrayList<>();
+			List<PaintRange> details = new ArrayList<>();
 			Iterator<Annotation> it = this.model.getAnnotationIterator();
 			while (it.hasNext()) {
 				Annotation anno = it.next();
-				if (!(ADDITION_ANNO_TYPE.equals(anno.getType()) || DELETION_ANNO_TYPE.equals(anno.getType()))) {
+				String type = anno.getType();
+				boolean main = ADDITION_ANNO_TYPE.equals(type) || DELETION_ANNO_TYPE.equals(type);
+				Color detailedBackground = DETAILED_ADDITION_ANNO_TYPE.equals(type) ? detailedAdditionBackgroundColor
+						: DETAILED_DELETION_ANNO_TYPE.equals(type) ? detailedDeletionBackgroundColor : null;
+				if (!main && (detailedBackground == null || !showCarriageReturn && !showLineFeed)) {
 					continue;
 				}
-				// Fill the area between the last character of the line and the widget boundary.
-				// This is not done via the Annotations.
-				int posOffset;
-				int posLength;
-				{
-					Position pos = this.model.getPosition(anno);
-					if (viewer instanceof ProjectionViewer pv) {
-						posOffset = pv.modelOffset2WidgetOffset(pos.offset);
-						if (posOffset < 0) {
-							continue; // not visible
-						}
-					} else {
-						posOffset = pos.offset;
-					}
-					posLength = pos.length;
+				Position pos = this.model.getPosition(anno);
+				if (pos == null || pos.isDeleted() || pos.length == 0) {
+					continue;
 				}
+				IRegion region = new Region(pos.offset, pos.length);
+				if (viewer instanceof ITextViewerExtension5 extension) {
+					region = extension.modelRange2WidgetRange(region);
+				}
+				if (region == null || region.getLength() == 0) {
+					continue;
+				}
+				int startLine = w.getLineAtOffset(region.getOffset());
+				int endLine = w.getLineAtOffset(region.getOffset() + region.getLength() - 1);
+				if (endLine < firstDamagedLine || startLine > lastDamagedLine) {
+					continue;
+				}
+				(main ? bands : details).add(new PaintRange(region.getOffset(), region.getLength(), detailedBackground));
+			}
+			// Token ranges do not overlap. Sorting once avoids scanning every detailed
+			// range again for each delimiter character on the damaged lines.
+			details.sort(Comparator.comparingInt(PaintRange::offset));
+			// All annotation lookups are complete before walking the damaged lines.
+			for (PaintRange band : bands) {
+				int posOffset = band.offset();
+				int posLength = band.length();
 				int hunkFirstLine = this.w.getLineAtOffset(posOffset);
 				// a band ending on a line delimiter belongs to the line it is on, not to
 				// the next one the delimiter starts; a zero-length band paints nothing
@@ -1874,38 +2579,119 @@ public class UnifiedDiffManager {
 				if (fromLine >= toLine) {
 					continue;
 				}
-				// A companion mining, when present, abuts this band and paints the same
-				// shared edge in the same color, so drawing our own top/bottom here is at
-				// worst a harmless repaint of one pixel row - and the only way to guarantee
-				// the edge is never missing when no mining is adjacent.
+				// The annotation owns both of its edges. A companion mining omits the edge
+				// next to the annotation, so their shared boundary remains one pixel wide.
 				e.gc.setBackground(this.additionBackgroundColor);
 				for (int lineNr = fromLine; lineNr < toLine; lineNr++) {
 					String line = this.w.getLine(lineNr);
 					int endLineOffset = this.w.getOffsetAtLine(lineNr) + line.length();
-					Rectangle endLineBounds = this.w.getTextBounds(endLineOffset, endLineOffset);
-					endLineBounds.height += this.w.getLineSpacing();
-					if (line.length() == 0) {
-						// this.w.getTextBounds seems not to work for empty lines containing only \n in
-						// a document with \r\n as line delimeter
-						int nextLineOffset = this.w.getOffsetAtLine(lineNr + 1);
-						Rectangle nextLineBounds = this.w.getTextBounds(nextLineOffset, nextLineOffset);
-						if (endLineBounds.y + endLineBounds.height < nextLineBounds.y) {
-							endLineBounds.height = nextLineBounds.y - endLineBounds.y;
-						}
+					Rectangle endLineBounds;
+					if (endLineOffset == this.w.getCharCount()) {
+						// A final line without a delimiter ends at the caret offset after the
+						// last character, which getTextBounds does not accept.
+						Point location = this.w.getLocationAtOffset(endLineOffset);
+						endLineBounds = new Rectangle(location.x, location.y, 0, this.w.getLineHeight(endLineOffset));
+					} else {
+						endLineBounds = this.w.getTextBounds(endLineOffset, endLineOffset);
 					}
-					e.gc.fillRectangle(endLineBounds.x + endLineBounds.width, endLineBounds.y,
-							bounds.width - (endLineBounds.x + endLineBounds.width), endLineBounds.height);
+					int rowTop = this.w.getLinePixel(lineNr) + this.w.getLineVerticalIndent(lineNr);
+					int rowBottom = this.w.getLinePixel(lineNr + 1);
+					int rowHeight = Math.max(0, rowBottom - rowTop);
+					e.gc.fillRectangle(endLineBounds.x + endLineBounds.width, rowTop,
+							bounds.width - (endLineBounds.x + endLineBounds.width), rowHeight);
+					Rectangle textBounds = line.isEmpty() ? endLineBounds
+							: this.w.getTextBounds(this.w.getOffsetAtLine(lineNr), endLineOffset - 1);
+					int textTop = Math.clamp(textBounds.y, rowTop, Math.max(rowTop, rowBottom));
+					int textBottom = Math.clamp(textBounds.y + textBounds.height, rowTop, Math.max(rowTop, rowBottom));
+					e.gc.fillRectangle(2, rowTop, endLineBounds.x + endLineBounds.width, Math.max(0, textTop - rowTop));
+					e.gc.fillRectangle(2, textBottom, endLineBounds.x + endLineBounds.width,
+							Math.max(0, rowBottom - textBottom));
 
-					// annotation painter is not taking line spacing into account - we therefore
-					// need to draw it by our own
-					e.gc.fillRectangle(2, endLineBounds.y + endLineBounds.height - this.w.getLineSpacing(),
-							endLineBounds.x + endLineBounds.width, this.w.getLineSpacing());
-
-					drawBandBorder(e.gc, bounds.width, endLineBounds.y, endLineBounds.height,
+					// The addition-area background fill above paints over the ¶/¤ markers the
+					// editor's own whitespace painter drew at the line end, so redraw them here.
+					drawLineDelimiter(e, endLineOffset, showCarriageReturn, showLineFeed, whitespaceAlpha, details);
+					// The marker background must not overwrite the band's shared edge.
+					drawBandBorder(e.gc, bounds.width, rowTop, rowHeight,
 							lineNr == hunkFirstLine, lineNr == lastLine);
 					e.gc.setBackground(this.additionBackgroundColor);
 				}
 			}
+		}
+
+		private void drawLineDelimiter(PaintEvent e, int endLineOffset, boolean showCarriageReturn,
+				boolean showLineFeed, int alpha, List<PaintRange> details) {
+			if ((!showCarriageReturn && !showLineFeed) || endLineOffset >= w.getCharCount()) {
+				return;
+			}
+			if (isFoldedLine(w.getLineAtOffset(endLineOffset))) {
+				// the editor's own painter suppresses the marker on a collapsed region
+				return;
+			}
+			String delimiter = w.getTextRange(endLineOffset, Math.min(2, w.getCharCount() - endLineOffset));
+			Point location = w.getLocationAtOffset(endLineOffset);
+			if (delimiter.startsWith("\r") && showCarriageReturn) { //$NON-NLS-1$
+				location.x += drawDelimiterCharacter(e.gc, UnifiedDiffCodeMiningProvider.WhitespaceConfig.CARRIAGE_RETURN_SIGN,
+						endLineOffset, location, alpha, details);
+			}
+			if ((delimiter.startsWith("\n") || delimiter.startsWith("\r\n")) && showLineFeed) { //$NON-NLS-1$ //$NON-NLS-2$
+				drawDelimiterCharacter(e.gc, UnifiedDiffCodeMiningProvider.WhitespaceConfig.LINE_FEED_SIGN,
+						endLineOffset + (delimiter.startsWith("\r") ? 1 : 0), location, alpha, details); //$NON-NLS-1$
+			}
+		}
+
+		private int drawDelimiterCharacter(GC gc, char sign, int offset, Point location, int alpha,
+				List<PaintRange> details) {
+			String marker = String.valueOf(sign);
+			Point extent = gc.stringExtent(marker);
+			int savedAlpha = gc.getAlpha();
+			Color savedBackground = gc.getBackground();
+			Color savedForeground = gc.getForeground();
+			Color background = detailedBackgroundAtOffset(offset, details);
+			if (background != null) {
+				gc.setAlpha(255);
+				gc.setBackground(background);
+				gc.fillRectangle(location.x, location.y, extent.x, extent.y);
+			}
+			gc.setAlpha(alpha);
+			gc.setForeground(foregroundAtOffset(offset));
+			gc.drawString(marker, location.x, location.y, true);
+			gc.setForeground(savedForeground);
+			gc.setBackground(savedBackground);
+			gc.setAlpha(savedAlpha);
+			return extent.x;
+		}
+
+		private Color detailedBackgroundAtOffset(int offset, List<PaintRange> details) {
+			int low = 0;
+			int high = details.size() - 1;
+			while (low <= high) {
+				int middle = (low + high) >>> 1;
+				PaintRange detail = details.get(middle);
+				if (offset < detail.offset()) {
+					high = middle - 1;
+				} else if (offset >= detail.offset() + detail.length()) {
+					low = middle + 1;
+				} else {
+					return detail.background();
+				}
+			}
+			return null;
+		}
+
+		private Color foregroundAtOffset(int offset) {
+			StyleRange styleRange = offset < w.getCharCount() ? w.getStyleRangeAtOffset(offset) : null;
+			if (styleRange != null && styleRange.foreground != null) {
+				return styleRange.foreground;
+			}
+			return w.getForeground();
+		}
+
+		private boolean isFoldedLine(int widgetLine) {
+			if (viewer instanceof ITextViewerExtension5 extension) {
+				int modelLine = extension.widgetLine2ModelLine(widgetLine);
+				return extension.modelLine2WidgetLine(modelLine + 1) == -1;
+			}
+			return false;
 		}
 
 		/** Draws the thin top/bottom edge of the hunk band on its first/last line. */
@@ -1921,6 +2707,17 @@ public class UnifiedDiffManager {
 				gc.fillRectangle(0, y + height - 1, width, 1);
 			}
 		}
+	}
+
+	/**
+	 * Checks that the file behind the viewer's document may be modified, prompting
+	 * the user to make it writable or check it out if a team provider requires it.
+	 * Returns {@code true} when there is no file to guard, so overlays on documents
+	 * without a workspace file keep working.
+	 */
+	static boolean validateEdit(ITextViewer viewer) {
+		IFile file = fileByViewer.get(viewer);
+		return file == null || validateEdit(file);
 	}
 
 	private static boolean validateEdit(IFile file) {
@@ -1995,6 +2792,9 @@ public class UnifiedDiffManager {
 		public final List<UnifiedDiff> detailedDiffs = new ArrayList<>();
 		final List<UnifiedDiff> container;
 		public final UnifiedDiffMode mode;
+		private UnifiedDiffEventListener eventListener;
+		private boolean eventPending;
+		private boolean eventNotified;
 
 		public UnifiedDiff(IDocument left, int leftStart, int leftEnd, String leftDiffSource, IDocument right,
 				int rightStart, int rightEnd, String rightDiffSource, List<UnifiedDiff> container,

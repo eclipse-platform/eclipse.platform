@@ -33,6 +33,7 @@ import org.eclipse.jface.text.IDocument;
 import org.eclipse.jface.text.IFindReplaceTarget;
 import org.eclipse.jface.text.ITextListener;
 import org.eclipse.jface.text.ITextOperationTarget;
+import org.eclipse.jface.text.ITextViewer;
 import org.eclipse.jface.util.IPropertyChangeListener;
 import org.eclipse.jface.util.PropertyChangeEvent;
 import org.eclipse.jface.viewers.ISelectionChangedListener;
@@ -86,10 +87,10 @@ public class TextConsolePage implements IPageBookViewPage, IPropertyChangeListen
 	protected ClearOutputAction fClearOutputAction;
 
 	// text selection listener, used to update selection dependent actions on selection changes
-	private final ISelectionChangedListener selectionChangedListener =  event -> updateSelectionDependentActions();
+	private final ISelectionChangedListener selectionChangedListener =  _ -> updateSelectionDependentActions();
 
 	// updates the find actions and the clear action if the document length is > 0
-	private final ITextListener textListener = event -> {
+	private final ITextListener textListener = _ -> {
 		Stream.of(ActionFactory.FIND.getId(), ITextEditorActionConstants.FIND_NEXT,
 				ITextEditorActionConstants.FIND_PREVIOUS)
 				.map(id -> fGlobalActions.get(id)).filter(Objects::nonNull).map(IUpdate.class::cast)
@@ -308,6 +309,9 @@ public class TextConsolePage implements IPageBookViewPage, IPropertyChangeListen
 	public <T> T getAdapter(Class<T> required) {
 		if (IFindReplaceTarget.class.equals(required)) {
 			return (T) fViewer.getFindReplaceTarget();
+		}
+		if (ITextViewer.class.equals(required)) {
+			return (T) fViewer;
 		}
 		if (Widget.class.equals(required)) {
 			return (T) fViewer.getTextWidget();

@@ -185,6 +185,13 @@ public class LaunchView extends AbstractDebugView
 	private static final int BREADCRUMB_STICKY_RANGE = 20; // pixels
 
 	/**
+	 * Depth to which the find action loads collapsed elements. Stack frames are
+	 * at depth 4 or 5 (launch, target, optional thread group, thread, frame);
+	 * the rest leaves room for debuggers with deeper hierarchies.
+	 */
+	private static final int FIND_EXPAND_LEVEL = 10;
+
+	/**
 	 * Whether this view is in the active page of a perspective.
 	 */
 	private boolean fIsActive = true;
@@ -538,7 +545,10 @@ public class LaunchView extends AbstractDebugView
 		fAddToFavoritesAction = new AddToFavoritesAction();
 		fEditSourceAction = new EditSourceLookupPathAction(this);
 		fLookupAction = new LookupSourceAction(this);
-		setAction(FIND_ACTION, new VirtualFindAction((TreeModelViewer) getViewer()));
+		// Also search collapsed elements, e.g. the stack frames of suspended threads.
+		// The depth is limited because a model may be infinitely deep, e.g. JDT's
+		// monitor chain of deadlocked threads (thread -> monitor -> owning thread ...).
+		setAction(FIND_ACTION, new VirtualFindAction((TreeModelViewer) getViewer(), FIND_EXPAND_LEVEL));
 
 		addCapabilityAction(new TerminateCommandAction(), TERMINATE);
 		addCapabilityAction(new DisconnectCommandAction(), DISCONNECT);
