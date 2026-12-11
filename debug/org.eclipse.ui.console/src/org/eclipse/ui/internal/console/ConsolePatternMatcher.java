@@ -203,7 +203,7 @@ public class ConsolePatternMatcher implements IDocumentListener {
 			return 0;
 		}
 		int index = Arrays.binarySearch(cleanToRaw, 0, cleanLength + 1, rawOffset);
-		return index >= 0 ? index : Math.max(0, -index - 2);
+		return index >= 0 ? index : -index - 1;
 	}
 
 	private static final class StrippedText {

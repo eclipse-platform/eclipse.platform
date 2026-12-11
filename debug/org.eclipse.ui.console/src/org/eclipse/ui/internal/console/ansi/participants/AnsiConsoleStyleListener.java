@@ -161,27 +161,88 @@ public class AnsiConsoleStyleListener implements LineStyleListener, IPositionUpd
 			for (StyleRange range : ranges) {
 				merged.add((StyleRange) range.clone());
 			}
+			boolean overridden = false;
 			for (StyleRange range : event.styles) {
 				if (range.foreground != null) {
 					if (range.foreground.equals(AnsiConsolePreferenceUtils.getHyperlinkColor())) {
 						StyleRangeUtil.overrideStyleRange(merged, range);
+						overridden = true;
 					}
 					// We preserve the C/C++ build console colors (all except regular output)
 					if (isCdtBuildConsole && !range.foreground.equals(AnsiConsolePreferenceUtils.getCdtOutputStreamColor())) {
 						StyleRangeUtil.overrideStyleRange(merged, range);
+						overridden = true;
 					}
 				}
 			}
 			// A hyperlink (or other overriding) range may span escape sequences that
 			// are part of the matched text. Re-apply the zero-width metrics so those
 			// escape sequences stay hidden instead of showing up as raw text.
-			for (StyleRange range : ranges) {
-				if (range.metrics != null) {
-					StyleRangeUtil.overrideStyleRange(merged, (StyleRange) range.clone());
+			if (overridden) {
+				List<StyleRange> hidden = new ArrayList<>();
+				for (StyleRange range : ranges) {
+					if (range.metrics != null) {
+						hidden.add(range);
+					}
 				}
+				merged = restoreHiddenMetrics(merged, hidden);
 			}
 			event.styles = merged.toArray(new StyleRange[0]);
 		}
+	}
+
+	/**
+	 * Re-applies the hidden escape-sequence ranges on top of already overridden
+	 * ranges in a single ordered pass. The input lists are sorted by start offset
+	 * and the hidden ranges do not overlap.
+	 */
+	private static List<StyleRange> restoreHiddenMetrics(List<StyleRange> ranges, List<StyleRange> hiddenRanges) {
+		if (hiddenRanges.isEmpty()) {
+			return ranges;
+		}
+		List<StyleRange> result = new ArrayList<>(ranges.size() + hiddenRanges.size());
+		int hiddenIndex = 0;
+		for (StyleRange range : ranges) {
+			int rangeStart = range.start;
+			int rangeEnd = rangeStart + range.length;
+			int pos = rangeStart;
+			while (hiddenIndex < hiddenRanges.size()
+					&& hiddenRanges.get(hiddenIndex).start + hiddenRanges.get(hiddenIndex).length <= pos) {
+				hiddenIndex++;
+			}
+			int index = hiddenIndex;
+			while (index < hiddenRanges.size()) {
+				StyleRange hidden = hiddenRanges.get(index);
+				int hiddenStart = hidden.start;
+				int hiddenEnd = hiddenStart + hidden.length;
+				if (hiddenStart >= rangeEnd) {
+					break;
+				}
+				if (hiddenStart > pos) {
+					result.add(copyRange(range, pos, hiddenStart));
+					pos = hiddenStart;
+				}
+				int end = Math.min(hiddenEnd, rangeEnd);
+				result.add(copyRange(hidden, pos, end));
+				pos = end;
+				if (hiddenEnd > rangeEnd) {
+					break;
+				}
+				index++;
+			}
+			hiddenIndex = index;
+			if (pos < rangeEnd) {
+				result.add(copyRange(range, pos, rangeEnd));
+			}
+		}
+		return result;
+	}
+
+	private static StyleRange copyRange(StyleRange source, int start, int end) {
+		StyleRange copy = (StyleRange) source.clone();
+		copy.start = start;
+		copy.length = end - start;
+		return copy;
 	}
 
 	private List<StyleRange> calculateAnsiRanges(Position[] positions, int eventOffset, int eventLength, Color foregroundColor) {

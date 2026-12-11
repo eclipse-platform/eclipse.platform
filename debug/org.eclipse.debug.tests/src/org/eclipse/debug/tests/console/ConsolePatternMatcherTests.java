@@ -78,6 +78,14 @@ public class ConsolePatternMatcherTests {
 	}
 
 	@Test
+	public void testLineQualifierIgnoresPrecedingNewline() throws Exception {
+		String text = "previous\n\u001b[31mERROR failure\n"; //$NON-NLS-1$
+		List<PatternMatchEvent> events = matchAll(text, "\\s*ERROR.*", "ERROR"); //$NON-NLS-1$ //$NON-NLS-2$
+		assertEquals(1, events.size());
+		assertMatch(text, events.get(0), "ERROR failure"); //$NON-NLS-1$
+	}
+
+	@Test
 	public void testMultipleFileLinksWithEscapes() throws Exception {
 		String text = "\u001b[31mCaused by: java.lang.NullPointerException\u001b[m\n" //$NON-NLS-1$
 				+ "\tat org.example.Demo.main(\u001b[1mDemo.java:10\u001b[m)\n" //$NON-NLS-1$
@@ -95,8 +103,12 @@ public class ConsolePatternMatcherTests {
 	}
 
 	private List<PatternMatchEvent> matchAll(String text) throws Exception {
+		return matchAll(text, FILE_LINK_PATTERN, null);
+	}
+
+	private List<PatternMatchEvent> matchAll(String text, String pattern, String qualifier) throws Exception {
 		List<PatternMatchEvent> events = new CopyOnWriteArrayList<>();
-		console.addPatternMatchListener(new CollectingMatchListener(events));
+		console.addPatternMatchListener(new CollectingMatchListener(pattern, qualifier, events));
 		console.getDocument().set(text);
 		// the match job family is the console itself
 		Job.getJobManager().join(console, null);
@@ -110,9 +122,13 @@ public class ConsolePatternMatcherTests {
 
 	private static final class CollectingMatchListener implements IPatternMatchListener {
 
+		private final String pattern;
+		private final String qualifier;
 		private final List<PatternMatchEvent> events;
 
-		CollectingMatchListener(List<PatternMatchEvent> events) {
+		CollectingMatchListener(String pattern, String qualifier, List<PatternMatchEvent> events) {
+			this.pattern = pattern;
+			this.qualifier = qualifier;
 			this.events = events;
 		}
 
@@ -133,7 +149,7 @@ public class ConsolePatternMatcherTests {
 
 		@Override
 		public String getPattern() {
-			return FILE_LINK_PATTERN;
+			return pattern;
 		}
 
 		@Override
@@ -143,7 +159,7 @@ public class ConsolePatternMatcherTests {
 
 		@Override
 		public String getLineQualifier() {
-			return null;
+			return qualifier;
 		}
 	}
 }
