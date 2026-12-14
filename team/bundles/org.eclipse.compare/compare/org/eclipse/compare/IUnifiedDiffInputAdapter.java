@@ -17,6 +17,8 @@ import org.eclipse.ui.IEditorInput;
 
 public interface IUnifiedDiffInputAdapter {
 
-	void setCompareInput(IEditorInput inp, CompareEditorInput input);
+	void setCompareInput(IEditorInput editorInput, CompareEditorInput input);
+
+	CompareEditorInput getCompareInput(IEditorInput inp);
 
 }

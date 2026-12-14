@@ -14,98 +14,58 @@
 package org.eclipse.compare;
 
 import java.text.DateFormat;
-import java.util.Collections;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.Map;
-import java.lang.ref.WeakReference;
-import java.util.WeakHashMap;
 
 import org.eclipse.compare.structuremergeviewer.ICompareInput;
 import org.eclipse.compare.structuremergeviewer.SharedDocumentAdapterWrapper;
 import org.eclipse.core.runtime.IAdapterFactory;
 import org.eclipse.ui.IEditorInput;
+import org.eclipse.ui.texteditor.ICompareDiff;
 import org.eclipse.ui.texteditor.IComparedWithProvider;
 
 public class UnifiedDiffInputAdapter implements IAdapterFactory {
 
 	private static final Class<?>[] ADAPTERS = { IUnifiedDiffInputAdapter.class, IComparedWithProvider.class };
-	private static final Map<IEditorInput, CompareContext> COMPARE_INPUTS = Collections
-			.synchronizedMap(new WeakHashMap<>());
 
-	private static final class CompareContext {
-		CompareEditorInput compareInput;
-		WeakReference<Object> ownerEditor= new WeakReference<>(null);
-	}
+	private static final Map<IEditorInput, CompareEditorInput> compareInputMap = new HashMap<>();
 
 	public static final class UnifiedDiffInputDataAdapter implements IUnifiedDiffInputAdapter, IComparedWithProvider {
+
 		@Override
-		public void setCompareInput(IEditorInput inp, CompareEditorInput input) {
-			if (inp == null) {
-				return;
+		public ICompareDiff consumeCompareDiff(IEditorInput inp, Object editorKey) {
+			CompareEditorInput compareEditorInput = compareInputMap.remove(inp);
+			if (compareEditorInput == null
+					|| !(compareEditorInput.getCompareResult() instanceof ICompareInput compareInput)) {
+				return null;
 			}
-			if (input == null) {
-				COMPARE_INPUTS.remove(inp);
-				return;
-			}
-			CompareContext context= COMPARE_INPUTS.computeIfAbsent(inp, __ -> new CompareContext());
-			context.compareInput= input;
-			// A new compare operation re-opens claiming for the next editor instance.
-			context.ownerEditor= new WeakReference<>(null);
+			String label = comparedWithLabel(inp, compareInput);
+			return label == null ? null : () -> label;
 		}
 
 		@Override
-		@SuppressWarnings("nls")
 		public String getComparedWithLabel(IEditorInput inp, Object editorKey) {
-			CompareContext context= COMPARE_INPUTS.get(inp);
-			if (context == null || !claimOrMatch(context, editorKey)) {
+			CompareEditorInput compareEditorInput = compareInputMap.get(inp);
+			if (compareEditorInput == null
+					|| !(compareEditorInput.getCompareResult() instanceof ICompareInput compareInput)) {
 				return null;
 			}
-			CompareEditorInput compareInput = context.compareInput;
-			if (compareInput == null || !(compareInput.getCompareResult() instanceof ICompareInput input)) {
-				return null;
-			}
-			ITypedElement left = input.getLeft();
-			ITypedElement right = input.getRight();
-			IEditorInput leftInput = documentKeyOf(input.getLeft());
-			IEditorInput rightInput = documentKeyOf(input.getRight());
+			return comparedWithLabel(inp, compareInput);
+		}
+
+		private static String comparedWithLabel(IEditorInput inp, ICompareInput compareInput) {
+			ITypedElement left = compareInput.getLeft();
+			ITypedElement right = compareInput.getRight();
+			IEditorInput leftInput = documentKeyOf(compareInput.getLeft());
+			IEditorInput rightInput = documentKeyOf(compareInput.getRight());
 			if (inp.equals(leftInput)) {
 				return comparedWithLabel(left, right);
 			}
 			if (inp.equals(rightInput)) {
 				return comparedWithLabel(right, left);
 			}
-			return compareInput.getTitle();
-		}
-
-		@Override
-		public void clearComparedWithLabel(IEditorInput inp, Object editorKey) {
-			if (inp == null || editorKey == null) {
-				return;
-			}
-			CompareContext context= COMPARE_INPUTS.get(inp);
-			if (context == null) {
-				return;
-			}
-			synchronized (context) {
-				Object owner= context.ownerEditor.get();
-				if (owner == editorKey) {
-					COMPARE_INPUTS.remove(inp);
-				}
-			}
-		}
-
-		private static boolean claimOrMatch(CompareContext context, Object editorKey) {
-			if (editorKey == null) {
-				return true;
-			}
-			synchronized (context) {
-				Object owner = context.ownerEditor.get();
-				if (owner == null || owner == editorKey) {
-					context.ownerEditor= new WeakReference<>(editorKey);
-					return true;
-				}
-				return false;
-			}
+			return null;
 		}
 
 		private static IEditorInput documentKeyOf(ITypedElement element) {
@@ -150,6 +110,21 @@ public class UnifiedDiffInputAdapter implements IAdapterFactory {
 			}
 			return DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(new Date(timestamp));
 		}
+
+		@Override
+		public void setCompareInput(IEditorInput editorInput, CompareEditorInput input) {
+			if (input == null) {
+				compareInputMap.remove(editorInput);
+				return;
+			}
+			compareInputMap.put(editorInput, input);
+		}
+
+		@Override
+		public CompareEditorInput getCompareInput(IEditorInput inp) {
+			return compareInputMap.get(inp);
+		}
+
 	}
 
 	private static final IUnifiedDiffInputAdapter ADAPTER = new UnifiedDiffInputDataAdapter();

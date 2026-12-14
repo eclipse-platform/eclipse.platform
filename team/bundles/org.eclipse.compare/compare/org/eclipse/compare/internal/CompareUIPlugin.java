@@ -117,6 +117,7 @@ import org.eclipse.ui.ide.IDE;
 import org.eclipse.ui.model.IWorkbenchAdapter;
 import org.eclipse.ui.part.MultiPageEditorPart;
 import org.eclipse.ui.plugin.AbstractUIPlugin;
+import org.eclipse.ui.texteditor.ICompareDiffLifecycle;
 import org.eclipse.ui.texteditor.ITextEditor;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.ServiceRegistration;
@@ -727,22 +728,23 @@ public final class CompareUIPlugin extends AbstractUIPlugin {
 		}
 		boolean keepCompareContext = false;
 
-		// Only an editor opened here may be closed again when the diff cannot be
-		// applied after all; one the user already had open stays untouched.
-		IEditorPart editorBefore = wpage.findEditor(editorInput);
+		// The unified diff always gets its own editor, so an editor the user already
+		// has open on the same input stays untouched.
 		IEditorPart openedHere = null;
+		ITextEditor textEditor = null;
 		try {
 			IDocumentMergerInput mergerInput = findDocumentMergerInput(input, source.compareInput());
 			IEditorPart editorPart = wpage.openEditor(editorInput,
-					getEditorId(editorInput, source.element()));
-			openedHere = editorPart == editorBefore ? null : editorPart;
+					getEditorId(editorInput, source.element()), true, IWorkbenchPage.MATCH_NONE);
+			openedHere = editorPart;
 			if (editorPart instanceof MultiPageEditorPart mpe && mpe.getSelectedPage() instanceof IEditorPart selected) {
 				editorPart = selected;
 			}
-			if (!(editorPart instanceof ITextEditor textEditor)) {
+			if (!(editorPart instanceof ITextEditor currentTextEditor)) {
 				closeIfOpenedHere(wpage, openedHere);
 				return false;
 			}
+			textEditor = currentTextEditor;
 			// A side that is not a workspace file, the version shown for a deleted file
 			// for example, is only worth overlaying when its content really loaded.
 			if (!(editorInput instanceof IFileEditorInput) && !hasContent(textEditor)) {
@@ -752,9 +754,15 @@ public final class CompareUIPlugin extends AbstractUIPlugin {
 
 			ICompareFilter[] compareFilters = createCompareFilters(source, input.getCompareConfiguration());
 			Action openTwoWayCompare = createOpenTwoWayCompareAction(input, page, editor, activate, textEditor);
+			final ITextEditor unifiedDiffEditor = textEditor;
 			IStatus status = UnifiedDiff.create(textEditor, source.diffSource(), source.mode())
 					.compareFilters(compareFilters, source.elementContributor(), source.diffSourceContributor())
 					.additionalActions(Arrays.asList(openTwoWayCompare))
+					.eventListener(event -> {
+						if (event.getAction() == UnifiedDiff.ToolbarAction.HIDE_ALL) {
+							clearUnifiedDiffCompareContext(unifiedDiffEditor);
+						}
+					})
 					.ignoreWhitespaceContributorFactory(
 							t -> mergerInput != null ? mergerInput.createIgnoreWhitespaceContributor(t)
 									: Optional.empty())
@@ -774,6 +782,9 @@ public final class CompareUIPlugin extends AbstractUIPlugin {
 		} finally {
 			if (!keepCompareContext && diffAdapter != null) {
 				diffAdapter.setCompareInput(editorInput, null);
+			}
+			if (!keepCompareContext && textEditor != null) {
+				clearUnifiedDiffCompareContext(textEditor);
 			}
 		}
 		// The classic compare editor takes over, so the editor opened for the unified
@@ -859,6 +870,7 @@ public final class CompareUIPlugin extends AbstractUIPlugin {
 			@Override
 			public void run() {
 				new HideAllDiffsRunnable(textEditor, false).run();
+				clearUnifiedDiffCompareContext(textEditor);
 				if (input.canRunAsJob()) {
 					openEditorInBackground(input, page, editor, activate);
 				} else {
@@ -870,6 +882,23 @@ public final class CompareUIPlugin extends AbstractUIPlugin {
 		};
 		openTwoWayCompare.setToolTipText(CompareMessages.UnifiedDiff_openTwoWayCompare_tooltip);
 		return openTwoWayCompare;
+	}
+
+	private static void clearUnifiedDiffCompareContext(ITextEditor textEditor) {
+		if (textEditor == null) {
+			return;
+		}
+		IEditorInput editorInput = textEditor.getEditorInput();
+		if (editorInput == null) {
+			return;
+		}
+		IUnifiedDiffInputAdapter diffAdapter = editorInput.getAdapter(IUnifiedDiffInputAdapter.class);
+		if (diffAdapter != null) {
+			diffAdapter.setCompareInput(editorInput, null);
+		}
+		if (textEditor instanceof ICompareDiffLifecycle lifecycle) {
+			lifecycle.clearCompareDiff(editorInput);
+		}
 	}
 
 	/**
