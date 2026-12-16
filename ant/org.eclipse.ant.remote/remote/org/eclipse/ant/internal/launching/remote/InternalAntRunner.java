@@ -10,6 +10,7 @@
  * Contributors:
  *     IBM Corporation - derived implementation
  *     Rob Stryker - Bug 459188 - InternalAntRunner tries to set null user property
+ *     jgsuess - Issue 205 - dispatch build files through ProjectHelperRepository
  *******************************************************************************/
 
 package org.eclipse.ant.internal.launching.remote;
@@ -219,9 +220,7 @@ public class InternalAntRunner {
 					buildFile.getAbsolutePath()));
 		}
 
-		ProjectHelper helper = ProjectHelper.getProjectHelper();
-		project.addReference("ant.projectHelper", helper); //$NON-NLS-1$
-		helper.parse(project, buildFile);
+		ProjectHelper.configureProject(project, buildFile);
 	}
 
 	private void printArguments(Project project) {
