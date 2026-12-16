@@ -15,6 +15,7 @@ package org.eclipse.ant.tests.core;
 
 import org.eclipse.ant.tests.core.tests.FrameworkTests;
 import org.eclipse.ant.tests.core.tests.OptionTests;
+import org.eclipse.ant.tests.core.tests.PreludeTests;
 import org.eclipse.ant.tests.core.tests.ProjectHelperDispatchTests;
 import org.eclipse.ant.tests.core.tests.ProjectTests;
 import org.eclipse.ant.tests.core.tests.PropertyTests;
@@ -42,6 +43,7 @@ import org.junit.platform.suite.api.Suite;
 		ProjectTests.class, //
 		OptionTests.class, //
 		TaskTests.class, //
+		PreludeTests.class, //
 		TypeTests.class, //
 		PropertyTests.class, //
 		ProjectHelperDispatchTests.class, //
