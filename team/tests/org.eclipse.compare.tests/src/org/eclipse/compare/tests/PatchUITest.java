@@ -43,7 +43,6 @@ import org.eclipse.swt.dnd.Clipboard;
 import org.eclipse.swt.dnd.TextTransfer;
 import org.eclipse.swt.dnd.Transfer;
 import org.eclipse.swt.widgets.Button;
-import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.ui.PlatformUI;
 import org.junit.jupiter.api.AfterEach;
@@ -94,7 +93,7 @@ public class PatchUITest {
 
 		ReflectionUtils.callMethod(wizardDialog, "nextPressed");
 
-		processQueuedEvents();
+		DisplayUtils.processQueuedEvents();
 		assertTrue(wizard.canFinish());
 		wizard.performFinish();
 		wizardDialog.close();
@@ -120,7 +119,7 @@ public class PatchUITest {
 		TreeViewer tree = getTreeViewer(patchWizardPage, "fTreeViewer");
 		treeSelect(tree, TEST_PROJECT + "/patch_addition.txt");
 
-		processQueuedEvents();
+		DisplayUtils.processQueuedEvents();
 		assertTrue(patchWizardPage.canFlipToNextPage());
 		ReflectionUtils.callMethod(wizardDialog, "nextPressed");
 
@@ -156,7 +155,7 @@ public class PatchUITest {
 
 		ReflectionUtils.callMethod(wizardDialog, "nextPressed");
 
-		processQueuedEvents();
+		DisplayUtils.processQueuedEvents();
 		assertTrue(wizard.canFinish());
 		wizard.performFinish();
 		wizardDialog.close();
@@ -266,11 +265,4 @@ public class PatchUITest {
 	private Shell getShell() {
 		return PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell();
 	}
-
-	private void processQueuedEvents() {
-		while (Display.getCurrent().readAndDispatch()) {
-			// Process all the events in the queue
-		}
-	}
-
 }

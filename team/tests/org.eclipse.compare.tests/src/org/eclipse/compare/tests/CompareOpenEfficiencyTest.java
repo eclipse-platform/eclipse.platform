@@ -16,7 +16,6 @@ package org.eclipse.compare.tests;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
 
 import java.io.ByteArrayInputStream;
 import java.io.FilterInputStream;
@@ -26,7 +25,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.BooleanSupplier;
 
 import org.eclipse.compare.CompareConfiguration;
 import org.eclipse.compare.CompareEditorInput;
@@ -208,7 +206,7 @@ public class CompareOpenEfficiencyTest {
 		if (page != null) {
 			page.closeAllEditors(false);
 		}
-		processQueuedEvents();
+		DisplayUtils.processQueuedEvents();
 	}
 
 	@Test
@@ -221,10 +219,10 @@ public class CompareOpenEfficiencyTest {
 		CountingCompareEditorInput input = new CountingCompareEditorInput(true, leftElement, rightElement);
 
 		CompareUI.openCompareEditor(input);
-		pumpUntil(() -> {
+		DisplayUtils.pumpUntil(() -> {
 			IMergeViewerTestAdapter adapter = mergeViewerAdapter(input);
 			return adapter != null && adapter.getChangesCount() > 0;
-		}, "merge viewer did not report a diff"); //$NON-NLS-1$
+		}, "merge viewer did not report a diff", TIMEOUT_MILLIS); //$NON-NLS-1$
 
 		System.out.println("PERF-EFFICIENCY getContents left=" + leftElement.reads() //$NON-NLS-1$
 				+ " right=" + rightElement.reads()); //$NON-NLS-1$
@@ -250,8 +248,8 @@ public class CompareOpenEfficiencyTest {
 		CountingCompareEditorInput input = new CountingCompareEditorInput(true, leftElement, rightElement);
 
 		CompareUI.openCompareEditor(input);
-		pumpUntil(() -> input.getCompareResult() != null && contentPane(input) != null,
-				"compare editor did not finish opening"); //$NON-NLS-1$
+		DisplayUtils.pumpUntil(() -> input.getCompareResult() != null && contentPane(input) != null,
+				"compare editor did not finish opening", TIMEOUT_MILLIS); //$NON-NLS-1$
 
 		assertBytesWithinBound("left", leftElement.bytes()); //$NON-NLS-1$
 		assertBytesWithinBound("right", rightElement.bytes()); //$NON-NLS-1$
@@ -311,8 +309,8 @@ public class CompareOpenEfficiencyTest {
 				new CountingElement("left.txt", "alpha\nbravo\ncharlie\n"), //$NON-NLS-1$ //$NON-NLS-2$
 				new CountingElement("right.txt", "alpha\nBRAVO\ncharlie\n")); //$NON-NLS-1$ //$NON-NLS-2$
 		CompareUI.openCompareEditor(input);
-		pumpUntil(() -> input.getCompareResult() != null && contentPane(input) != null,
-				"compare editor did not finish opening"); //$NON-NLS-1$
+		DisplayUtils.pumpUntil(() -> input.getCompareResult() != null && contentPane(input) != null,
+				"compare editor did not finish opening", TIMEOUT_MILLIS); //$NON-NLS-1$
 		return input;
 	}
 
@@ -333,35 +331,6 @@ public class CompareOpenEfficiencyTest {
 			return (CompareViewerSwitchingPane) ReflectionUtils.getField(input, "fContentInputPane", true); //$NON-NLS-1$
 		} catch (ReflectiveOperationException e) {
 			throw new IllegalStateException(e);
-		}
-	}
-
-	private static void pumpUntil(BooleanSupplier condition, String failMessage) {
-		Display display = Display.getCurrent();
-		long deadline = System.currentTimeMillis() + TIMEOUT_MILLIS;
-		// A self-rescheduling timer keeps the loop waking so the deadline is
-		// enforced even while blocked in Display.sleep().
-		Runnable[] wake = new Runnable[1];
-		wake[0] = () -> display.timerExec(50, wake[0]);
-		display.timerExec(50, wake[0]);
-		try {
-			while (!condition.getAsBoolean()) {
-				if (System.currentTimeMillis() > deadline) {
-					fail(failMessage + " within " + TIMEOUT_MILLIS + "ms"); //$NON-NLS-1$ //$NON-NLS-2$
-				}
-				if (!display.readAndDispatch()) {
-					display.sleep();
-				}
-			}
-		} finally {
-			display.timerExec(-1, wake[0]);
-		}
-	}
-
-	private void processQueuedEvents() {
-		Display display = Display.getCurrent();
-		while (display.readAndDispatch()) {
-			// drain the event queue
 		}
 	}
 
