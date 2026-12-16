@@ -71,7 +71,6 @@ import org.eclipse.swt.SWT;
 import org.eclipse.swt.graphics.Image;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
-import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.ui.PlatformUI;
 import org.junit.jupiter.api.Test;
@@ -487,25 +486,7 @@ public class TextMergeViewerTest  {
 	}
 
 	private static void waitForChanges(IMergeViewerTestAdapter ta) {
-		Display display = Display.getCurrent();
-		long deadline = System.currentTimeMillis() + 30_000;
-		// A self-rescheduling timer keeps the loop waking so the deadline is enforced
-		// even while blocked in Display.sleep().
-		Runnable[] wake = new Runnable[1];
-		wake[0] = () -> display.timerExec(50, wake[0]);
-		display.timerExec(50, wake[0]);
-		try {
-			while (ta.getChangesCount() == 0) {
-				if (System.currentTimeMillis() > deadline) {
-					fail("no differences within 30000ms");
-				}
-				if (!display.readAndDispatch()) {
-					display.sleep();
-				}
-			}
-		} finally {
-			display.timerExec(-1, wake[0]);
-		}
+		DisplayUtils.pumpUntil(() -> ta.getChangesCount() > 0, "no differences", 30_000);
 	}
 
 	@Test
@@ -712,7 +693,7 @@ public class TextMergeViewerTest  {
 		fCompareViewerPane.setContent(viewer.getControl());
 		ToolBarManager toolbarManager = CompareViewerPane.getToolBarManager(fCompareViewerPane);
 
-		processQueuedEvents();
+		DisplayUtils.processQueuedEvents();
 
 			IContributionItem contributionItem = toolbarManager.find("DiffCount");
 				assertNotNull(contributionItem);
@@ -721,13 +702,6 @@ public class TextMergeViewerTest  {
 
 		dialog.close();
 		viewer = null;
-	}
-
-	private void processQueuedEvents() {
-		while (Display.getCurrent().readAndDispatch()) {
-					// Process all the events in the queue
-		}
-
 	}
 
 	private void runInDialogWithPartioner(Object input, Runnable runnable, final CompareConfiguration cc) throws Exception {
