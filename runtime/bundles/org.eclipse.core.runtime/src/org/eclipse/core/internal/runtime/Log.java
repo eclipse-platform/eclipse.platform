@@ -1,5 +1,5 @@
 /*******************************************************************************
- * Copyright (c) 2000, 2015 IBM Corporation and others.
+ * Copyright (c) 2000, 2026 IBM Corporation and others.
  *
  * This program and the accompanying materials
  * are made available under the terms of the Eclipse Public License 2.0
@@ -10,11 +10,15 @@
  *
  * Contributors:
  *     IBM Corporation - initial API and implementation
+ *     Hannes Wellmann - add ConsoleLog class working without OSGi
  *******************************************************************************/
 package org.eclipse.core.internal.runtime;
 
-import java.util.HashSet;
+import java.io.PrintStream;
+import java.lang.reflect.Proxy;
+import java.util.Collection;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import org.eclipse.core.runtime.ILog;
 import org.eclipse.core.runtime.ILogListener;
 import org.eclipse.core.runtime.ISafeRunnable;
@@ -31,7 +35,7 @@ import org.osgi.service.log.LogEntry;
 public class Log implements ILog, SynchronousLogListener, LogFilter {
 	final Bundle bundle;
 	private final Logger logger;
-	private final Set<ILogListener> logListeners = new HashSet<>(5);
+	private final Set<ILogListener> logListeners = ConcurrentHashMap.newKeySet();
 
 	public Log(Bundle plugin, Logger logger) {
 		if (plugin == null) {
@@ -49,9 +53,7 @@ public class Log implements ILog, SynchronousLogListener, LogFilter {
 	 */
 	@Override
 	public void addLogListener(ILogListener listener) {
-		synchronized (logListeners) {
-			logListeners.add(listener);
-		}
+		logListeners.add(listener);
 	}
 
 	/**
@@ -72,15 +74,19 @@ public class Log implements ILog, SynchronousLogListener, LogFilter {
 	public void log(final IStatus status) {
 		if (logger == null) {
 			// can happen on system shutdown...
-			System.out.println(status);
-			Throwable exception = status.getException();
-			if (exception != null) {
-				exception.printStackTrace(System.out);
-			}
+			printToStream(status, System.out);
 			return;
 		}
 		// Log to the logger
 		logger.log(PlatformLogWriter.getLog(status), PlatformLogWriter.getLevel(status), status.getMessage(), status.getException());
+	}
+
+	private static void printToStream(IStatus status, PrintStream stream) {
+		stream.println(status);
+		Throwable exception = status.getException();
+		if (exception != null) {
+			exception.printStackTrace(stream);
+		}
 	}
 
 	/**
@@ -91,22 +97,15 @@ public class Log implements ILog, SynchronousLogListener, LogFilter {
 	 */
 	@Override
 	public void removeLogListener(ILogListener listener) {
-		synchronized (logListeners) {
-			logListeners.remove(listener);
-		}
+		logListeners.remove(listener);
 	}
 
 	@Override
 	public void logged(LogEntry entry) {
-		logToListeners(PlatformLogWriter.convertToStatus(entry));
+		logToListeners(PlatformLogWriter.convertToStatus(entry), logListeners, bundle);
 	}
 
-	private void logToListeners(final IStatus status) {
-		// create array to avoid concurrent access
-		ILogListener[] listeners;
-		synchronized (logListeners) {
-			listeners = logListeners.toArray(new ILogListener[logListeners.size()]);
-		}
+	private static void logToListeners(IStatus status, Collection<ILogListener> listeners, Bundle bundle) {
 		for (final ILogListener listener : listeners) {
 			ISafeRunnable code = new ISafeRunnable() {
 				@Override
@@ -127,4 +126,42 @@ public class Log implements ILog, SynchronousLogListener, LogFilter {
 	public boolean isLoggable(Bundle loggingBundle, String loggerName, int logLevel) {
 		return PlatformLogWriter.EQUINOX_LOGGER_NAME.equals(loggerName) && bundle.getBundleId() == loggingBundle.getBundleId();
 	}
+
+	public static class ConsoleLog implements ILog {
+		private final Set<ILogListener> logListeners = ConcurrentHashMap.newKeySet();
+		private final Bundle bundleStub;
+
+		public ConsoleLog(Class<?> context) {
+			String name = context.getPackageName().isEmpty() ? "<empty package>" : context.getPackageName(); //$NON-NLS-1$
+			this.bundleStub = (Bundle) Proxy.newProxyInstance(Log.class.getClassLoader(),
+					new Class<?>[] { Bundle.class }, (proxy, method, args) -> (switch (method.getName()) {
+					case "getSymbolicName" -> name; //$NON-NLS-1$
+					case "toString" -> "Bundle dummy for package: " + name; //$NON-NLS-1$ //$NON-NLS-2$
+					default -> throw new UnsupportedOperationException("Not running in an OSGi runtime"); //$NON-NLS-1$
+					}));
+		}
+
+		@Override
+		public void log(IStatus status) {
+			PrintStream stream = status.getSeverity() == IStatus.ERROR ? System.err : System.out;
+			printToStream(status, stream);
+			logToListeners(status, logListeners, bundleStub);
+		}
+
+		@Override
+		public Bundle getBundle() {
+			return bundleStub;
+		}
+
+		@Override
+		public void addLogListener(ILogListener listener) {
+			logListeners.add(listener);
+		}
+
+		@Override
+		public void removeLogListener(ILogListener listener) {
+			logListeners.remove(listener);
+		}
+	}
+
 }
