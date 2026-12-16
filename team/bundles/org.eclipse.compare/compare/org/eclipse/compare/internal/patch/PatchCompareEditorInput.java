@@ -192,9 +192,10 @@ public abstract class PatchCompareEditorInput extends CompareEditorInput {
 
 	private void initLabels() {
 		CompareConfiguration cc = getCompareConfiguration();
-		// set left editable so that unmatched hunks can be edited
-		cc.setLeftEditable(true);
-		cc.setRightEditable(false);
+		// left side is the patch result, right side is the local content:
+		// set right editable so that unmatched hunks can be edited
+		cc.setLeftEditable(false);
+		cc.setRightEditable(true);
 		//cc.setProperty(CompareEditor.CONFIRM_SAVE_PROPERTY, Boolean.FALSE);
 		cc.setLeftLabel(getCompareConfiguration().getLeftLabel(root));
 		cc.setLeftImage(getCompareConfiguration().getLeftImage(root));
@@ -261,8 +262,8 @@ public abstract class PatchCompareEditorInput extends CompareEditorInput {
 		for (HunkResult hunkResult : hunkResults) {
 			if (!hunkResult.isOK()) {
 				HunkDiffNode hunkNode = HunkDiffNode.createDiffNode(node, hunkResult, true);
-				Object left = hunkNode.getLeft();
-				if (left instanceof UnmatchedHunkTypedElement element) {
+				Object local = hunkNode.getRight();
+				if (local instanceof UnmatchedHunkTypedElement element) {
 					element.addContentChangeListener(_ -> {
 						if (getViewer() == null || getViewer().getControl().isDisposed()) {
 							return;
@@ -292,15 +293,15 @@ public abstract class PatchCompareEditorInput extends CompareEditorInput {
 			Object obj= sel.getFirstElement();
 			if (obj instanceof HunkDiffNode) {
 				if (((HunkDiffNode) obj).getHunkResult().isOK()) {
-					getCompareConfiguration().setLeftLabel(PatchMessages.PatcherCompareEditorInput_LocalCopy);
-					getCompareConfiguration().setRightLabel(PatchMessages.PreviewPatchPage2_MatchedHunk);
+					getCompareConfiguration().setLeftLabel(PatchMessages.PreviewPatchPage2_MatchedHunk);
+					getCompareConfiguration().setRightLabel(PatchMessages.PatcherCompareEditorInput_LocalCopy);
 				} else {
-					getCompareConfiguration().setLeftLabel(PatchMessages.PreviewPatchPage2_PatchedLocalFile);
-					getCompareConfiguration().setRightLabel(PatchMessages.PreviewPatchPage2_OrphanedHunk);
+					getCompareConfiguration().setLeftLabel(PatchMessages.PreviewPatchPage2_OrphanedHunk);
+					getCompareConfiguration().setRightLabel(PatchMessages.PreviewPatchPage2_PatchedLocalFile);
 				}
 			} else {
-				getCompareConfiguration().setLeftLabel(PatchMessages.PatcherCompareEditorInput_LocalCopy);
-				getCompareConfiguration().setRightLabel(PatchMessages.PatcherCompareEditorInput_AfterPatch);
+				getCompareConfiguration().setLeftLabel(PatchMessages.PatcherCompareEditorInput_AfterPatch);
+				getCompareConfiguration().setRightLabel(PatchMessages.PatcherCompareEditorInput_LocalCopy);
 			}
 		});
 		viewer.setFilters(getFilters());

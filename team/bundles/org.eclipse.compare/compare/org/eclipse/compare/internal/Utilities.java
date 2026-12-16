@@ -42,7 +42,10 @@ import org.eclipse.compare.ITypedElement;
 import org.eclipse.compare.SharedDocumentAdapter;
 import org.eclipse.compare.contentmergeviewer.IDocumentRange;
 import org.eclipse.compare.internal.core.patch.HunkResult;
+import org.eclipse.compare.internal.patch.HunkTypedElement;
+import org.eclipse.compare.internal.patch.PatchFileTypedElement;
 import org.eclipse.compare.internal.patch.PatchMessages;
+import org.eclipse.compare.internal.patch.PatchPreviewStructureDiffNode;
 import org.eclipse.compare.patch.IHunk;
 import org.eclipse.compare.structuremergeviewer.DiffNode;
 import org.eclipse.compare.structuremergeviewer.ICompareInput;
@@ -737,6 +740,52 @@ public class Utilities {
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * Return whether the given input is a patch preview input with the patch
+	 * result on the left side and the local (unpatched) content on the right
+	 * side. The ancestor of such input is the local content too, so a three-way
+	 * compare reports the changes as made on the left side, while they are
+	 * incoming changes from the patch.
+	 * <p>
+	 * This is the case for the file and hunk nodes of the patch preview and for
+	 * the structure nodes computed for them. The patch nodes of the Synchronize
+	 * view have the local content on the left side and are not matched.
+	 *
+	 * @param input the compare input
+	 * @return whether the left side of the input is the patch result
+	 */
+	public static boolean isPatchResultOnLeft(Object input) {
+		if (input instanceof PatchPreviewStructureDiffNode) {
+			return true;
+		}
+		if (input instanceof DiffNode node) {
+			ITypedElement left = node.getLeft();
+			if (left instanceof PatchFileTypedElement file) {
+				return file.isAfterState();
+			}
+			if (left instanceof HunkTypedElement hunk) {
+				return hunk.isAfterState();
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Return whether the given element is the patch hunk itself, and not the
+	 * local content the hunk is applied to. The local content of the patch
+	 * preview is a {@link HunkTypedElement} in the before state, which adapts
+	 * to {@link IHunk} too.
+	 *
+	 * @param element the compare element
+	 * @return whether the given element is the patch hunk
+	 */
+	public static boolean isPatchHunkResult(Object element) {
+		if (element instanceof HunkTypedElement hunk) {
+			return hunk.isAfterState();
+		}
+		return element != null && Adapters.adapt(element, IHunk.class) != null;
 	}
 
 	public static boolean isHunkOk(Object input) {

@@ -27,6 +27,7 @@ import org.eclipse.compare.internal.ChangeCompareFilterPropertyAction;
 import org.eclipse.compare.internal.CompareMessages;
 import org.eclipse.compare.internal.CompareUIPlugin;
 import org.eclipse.compare.internal.Utilities;
+import org.eclipse.compare.internal.patch.PatchPreviewStructureDiffNode;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.NullProgressMonitor;
@@ -69,6 +70,8 @@ public class StructureDiffViewer extends DiffTreeViewer {
 
 	private IStructureCreator fStructureCreator;
 	private IDiffContainer fRoot;
+	/** whether the current input is a patch preview input, see {@link Utilities#isPatchResultOnLeft(Object)} */
+	private boolean fPatchResultOnLeft;
 	private IContentChangeListener fContentChangedListener;
 	private CompareViewerSwitchingPane fParent;
 	private ICompareInputChangeListener fCompareInputChangeListener;
@@ -493,15 +496,24 @@ public class StructureDiffViewer extends DiffTreeViewer {
 						}
 						@Override
 						protected Object visit(Object data, int result, Object ancestor, Object left, Object right) {
-							Object o= super.visit(data, result, ancestor, left, right);
-							if (!getCompareConfiguration().isMirrored() && o instanceof DiffNode) {
-								((DiffNode)o).swapSides(true);
+							Object o;
+							if (fPatchResultOnLeft) {
+								// patch changes are incoming changes from the patch, and the node type
+								// preserves this for the viewers showing the selected member
+								o = new PatchPreviewStructureDiffNode((IDiffContainer) data, swapDirection(result),
+										(ITypedElement) ancestor, (ITypedElement) left, (ITypedElement) right);
+							} else {
+								o = super.visit(data, result, ancestor, left, right);
+							}
+							if (!getCompareConfiguration().isMirrored() && o instanceof DiffNode node) {
+								node.swapSides(true);
 							}
 							return o;
 						}
 					};
 				}
 
+				fPatchResultOnLeft = Utilities.isPatchResultOnLeft(getInput());
 				fRoot= (IDiffContainer) fDifferencer.findDifferences(fThreeWay, subMonitor(monitor, 100), null,
 						ancestorComparator, leftComparator, rightComparator);
 
@@ -521,6 +533,18 @@ public class StructureDiffViewer extends DiffTreeViewer {
 		} finally {
 			endWork(monitor);
 		}
+	}
+
+	/**
+	 * Swaps {@link Differencer#LEFT} and {@link Differencer#RIGHT} direction of
+	 * the given kind, conflicts and changes without direction are not modified.
+	 */
+	private static int swapDirection(int kind) {
+		int direction = kind & Differencer.DIRECTION_MASK;
+		if (direction == Differencer.LEFT || direction == Differencer.RIGHT) {
+			return (kind & ~Differencer.DIRECTION_MASK) | (direction ^ Differencer.DIRECTION_MASK);
+		}
+		return kind;
 	}
 
 	private void refreshAfterDiff(String message) {
