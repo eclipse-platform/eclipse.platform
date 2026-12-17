@@ -22,7 +22,8 @@ import org.junit.platform.suite.api.Suite;
 @Suite
 @SelectClasses({ //
 		RefreshProviderTest.class, //
-		RefreshJobTest.class //
+		RefreshJobTest.class, //
+		Win32MonitorTest.class //
 })
 public class AllRefreshTests {
 }
