@@ -38,6 +38,7 @@ import org.eclipse.ant.tests.ui.editor.formatter.XmlFormatterTest;
 import org.eclipse.ant.tests.ui.editor.formatter.XmlTagFormatterTest;
 import org.eclipse.ant.tests.ui.externaltools.BuilderCoreUtilsTests;
 import org.eclipse.ant.tests.ui.externaltools.MigrationTests;
+import org.eclipse.ant.tests.ui.separateVM.ProjectHelperDispatchSepVMTests;
 import org.eclipse.ant.tests.ui.separateVM.SeparateVMTests;
 import org.junit.platform.suite.api.SelectClasses;
 import org.junit.platform.suite.api.Suite;
@@ -49,6 +50,7 @@ import org.junit.platform.suite.api.Suite;
 @SelectClasses({ //
 		BuildTests.class, //
 		SeparateVMTests.class, //
+		ProjectHelperDispatchSepVMTests.class, //
 		AntEditorTests.class, //
 		CodeCompletionTest.class, //
 		TaskDescriptionProviderTest.class, //
