@@ -45,5 +45,4 @@ Service-Component: OSGI-INF/org.eclipse.core.internal.resources.CheckMissingNatu
  OSGI-INF/org.eclipse.core.internal.resources.ResourceChangeListenerRegistrar.xml
 Bundle-RequiredExecutionEnvironment: JavaSE-25
 Automatic-Module-Name: org.eclipse.core.resources
-Import-Package: com.sun.jna;version="[5.17.0,6.0.0)",
- org.eclipse.osgi.service.datalocation;version="[1.4.0,2.0.0)"
+Import-Package: org.eclipse.osgi.service.datalocation;version="[1.4.0,2.0.0)"

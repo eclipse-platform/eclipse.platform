@@ -1,5 +1,5 @@
 /*******************************************************************************
- * Copyright (c) 2002, 2024 IBM Corporation and others.
+ * Copyright (c) 2002, 2026 IBM Corporation and others.
  *
  * This program and the accompanying materials
  * are made available under the terms of the Eclipse Public License 2.0
@@ -12,13 +12,22 @@
  *     IBM - Initial API and implementation
  *     Mikael Barbero (Eclipse Foundation) - 286681 handle WAIT_ABANDONED_0 return value
  *     Hannes Wellmann - Migrate Win32Natives to use JNA instead of JNI to avoid native binaries and platform-specific fragments
+ *     Lars Vogel - Migrate from JNA to FFM API
  *******************************************************************************/
 
 package org.eclipse.core.internal.resources.refresh.win32;
 
-import com.sun.jna.Native;
-import com.sun.jna.NativeLibrary;
-import com.sun.jna.WString;
+import com.microsoft.windows.Kernel32;
+import java.lang.foreign.Arena;
+import java.lang.foreign.FunctionDescriptor;
+import java.lang.foreign.Linker;
+import java.lang.foreign.MemoryLayout;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.StructLayout;
+import java.lang.foreign.ValueLayout;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.VarHandle;
+import java.nio.charset.StandardCharsets;
 
 /**
  * Hooks for native methods involved with win32 auto-refresh callbacks.
@@ -94,43 +103,25 @@ public class Win32Natives {
 	 */
 	public static final int FILE_NOTIFY_CHANGE_LAST_WRITE = 0x10; // winnt.h
 
-	private static class WindowsH {
-		static {
-			Native.register(NativeLibrary
-					.getInstance("Kernel32" /* , W32APIOptions.DEFAULT_OPTIONS < type-conversion unnecessary> */)); //$NON-NLS-1$
-		}
-		// Direct-mappings are faster than interface-mappings
-		// and avoiding type-conversions is faster again.
-		// https://github.com/java-native-access/jna/blob/master/www/FunctionalDescription.md#direct-mapping
+	private static final StructLayout CAPTURE_STATE_LAYOUT = Linker.Option.captureStateLayout();
+	private static final VarHandle GET_LAST_ERROR_HANDLE = CAPTURE_STATE_LAYOUT
+			.varHandle(MemoryLayout.PathElement.groupElement("GetLastError")); //$NON-NLS-1$
+	// One capture segment per thread, so GetLastError() reports the error of this thread's last call
+	private static final ThreadLocal<MemorySegment> CAPTURED_STATE = ThreadLocal
+			.withInitial(() -> Arena.ofAuto().allocate(CAPTURE_STATE_LAYOUT));
 
-		// WinNT's type 'HANDLE is expressed as long
-		// (in winnt.h it is defined as 'typedef HANDLE *PHANDLE;')
+	private static final MethodHandle FIND_FIRST_CHANGE_NOTIFICATION_W = downcallCapturingLastError(
+			Kernel32.FindFirstChangeNotificationW$address(), Kernel32.FindFirstChangeNotificationW$descriptor());
+	private static final MethodHandle FIND_CLOSE_CHANGE_NOTIFICATION = downcallCapturingLastError(
+			Kernel32.FindCloseChangeNotification$address(), Kernel32.FindCloseChangeNotification$descriptor());
+	private static final MethodHandle FIND_NEXT_CHANGE_NOTIFICATION = downcallCapturingLastError(
+			Kernel32.FindNextChangeNotification$address(), Kernel32.FindNextChangeNotification$descriptor());
+	private static final MethodHandle WAIT_FOR_MULTIPLE_OBJECTS = downcallCapturingLastError(
+			Kernel32.WaitForMultipleObjects$address(), Kernel32.WaitForMultipleObjects$descriptor());
 
-		// Methods from fileapi.h header
-
-		static native long FindFirstChangeNotificationW(WString lpPathName, int bWatchSubtree, int dwNotifyFilter);
-
-		static native int FindCloseChangeNotification(long hChangeHandle);
-
-		static native int FindNextChangeNotification(long hChangeHandle);
-
-		// Methods from synchapi.h
-
-		static native int WaitForMultipleObjects(int nCount, long[] lpHandles, int bWaitAll, int dwMilliseconds);
-
-		// direct type conversion methods
-
-		static WString fromString(String value) {
-			return new WString(value);
-		}
-
-		static int fromBoolean(boolean value) {
-			return value ? 1 : 0;
-		}
-
-		static boolean toBoolean(int value) {
-			return value != 0;
-		}
+	private static MethodHandle downcallCapturingLastError(MemorySegment address, FunctionDescriptor descriptor) {
+		return Linker.nativeLinker().downcallHandle(address, descriptor,
+				Linker.Option.captureCallState("GetLastError")); //$NON-NLS-1$
 	}
 
 	private static final String LONG_PATH_PREFIX = "\\\\?\\"; //$NON-NLS-1$
@@ -156,9 +147,17 @@ public class Win32Natives {
 	 *  ERROR_INVALID_HANDLE  if the attempt fails.
 	 */
 	public static long FindFirstChangeNotification(String lpPathName, boolean bWatchSubtree, int dwNotifyFilter) {
-		WString wPathName = WindowsH
-				.fromString(!lpPathName.startsWith(LONG_PATH_PREFIX) ? LONG_PATH_PREFIX + lpPathName : lpPathName);
-		return WindowsH.FindFirstChangeNotificationW(wPathName, WindowsH.fromBoolean(bWatchSubtree), dwNotifyFilter);
+		String path = !lpPathName.startsWith(LONG_PATH_PREFIX) ? LONG_PATH_PREFIX + lpPathName : lpPathName;
+		try (Arena arena = Arena.ofConfined()) {
+			MemorySegment wPathName = arena.allocateFrom(path, StandardCharsets.UTF_16LE);
+			MemorySegment handle = (MemorySegment) FIND_FIRST_CHANGE_NOTIFICATION_W.invokeExact(CAPTURED_STATE.get(),
+					wPathName, fromBoolean(bWatchSubtree), dwNotifyFilter);
+			return handle.address();
+		} catch (Error | RuntimeException e) {
+			throw e;
+		} catch (Throwable e) {
+			throw new AssertionError(e);
+		}
 	}
 
 	/**
@@ -171,7 +170,14 @@ public class Win32Natives {
 	 * otherwise.
 	 */
 	public static boolean FindCloseChangeNotification(long hChangeHandle) {
-		return WindowsH.toBoolean(WindowsH.FindCloseChangeNotification(hChangeHandle));
+		try {
+			return toBoolean((int) FIND_CLOSE_CHANGE_NOTIFICATION.invokeExact(CAPTURED_STATE.get(),
+					MemorySegment.ofAddress(hChangeHandle)));
+		} catch (Error | RuntimeException e) {
+			throw e;
+		} catch (Throwable e) {
+			throw new AssertionError(e);
+		}
 	}
 
 	/**
@@ -183,7 +189,14 @@ public class Win32Natives {
 	 * @return boolean <code>true</code> if the method succeeds, <code>false</code> otherwise.
 	 */
 	public static boolean FindNextChangeNotification(long hChangeHandle) {
-		return WindowsH.toBoolean(WindowsH.FindNextChangeNotification(hChangeHandle));
+		try {
+			return toBoolean((int) FIND_NEXT_CHANGE_NOTIFICATION.invokeExact(CAPTURED_STATE.get(),
+					MemorySegment.ofAddress(hChangeHandle)));
+		} catch (Error | RuntimeException e) {
+			throw e;
+		} catch (Throwable e) {
+			throw new AssertionError(e);
+		}
 	}
 
 	/**
@@ -207,7 +220,18 @@ public class Win32Natives {
 	 * function fails.
 	 */
 	public static int WaitForMultipleObjects(int nCount, long[] lpHandles, boolean bWaitAll, int dwMilliseconds) {
-		return WindowsH.WaitForMultipleObjects(nCount, lpHandles, WindowsH.fromBoolean(bWaitAll), dwMilliseconds);
+		try (Arena arena = Arena.ofConfined()) {
+			MemorySegment handles = arena.allocate(ValueLayout.ADDRESS, nCount);
+			for (int i = 0; i < nCount; i++) {
+				handles.setAtIndex(ValueLayout.ADDRESS, i, MemorySegment.ofAddress(lpHandles[i]));
+			}
+			return (int) WAIT_FOR_MULTIPLE_OBJECTS.invokeExact(CAPTURED_STATE.get(), nCount, handles,
+					fromBoolean(bWaitAll), dwMilliseconds);
+		} catch (Error | RuntimeException e) {
+			throw e;
+		} catch (Throwable e) {
+			throw new AssertionError(e);
+		}
 	}
 
 	/**
@@ -215,7 +239,15 @@ public class Win32Natives {
 	 * @return int the last error
 	 */
 	public static int GetLastError() {
-		return Native.getLastError();
+		return (int) GET_LAST_ERROR_HANDLE.get(CAPTURED_STATE.get(), 0L);
+	}
+
+	private static int fromBoolean(boolean value) {
+		return value ? 1 : 0;
+	}
+
+	private static boolean toBoolean(int value) {
+		return value != 0;
 	}
 
 }
