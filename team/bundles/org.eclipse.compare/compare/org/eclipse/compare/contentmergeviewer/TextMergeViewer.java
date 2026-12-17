@@ -84,6 +84,7 @@ import org.eclipse.compare.internal.merge.DocumentMerger.Diff;
 import org.eclipse.compare.internal.merge.DocumentMerger.IDocumentMergerInput;
 import org.eclipse.compare.patch.IHunk;
 import org.eclipse.compare.rangedifferencer.RangeDifference;
+import org.eclipse.compare.structuremergeviewer.Differencer;
 import org.eclipse.compare.structuremergeviewer.DiffNode;
 import org.eclipse.compare.structuremergeviewer.DocumentRangeNode;
 import org.eclipse.compare.structuremergeviewer.ICompareInput;
@@ -3314,7 +3315,8 @@ public class TextMergeViewer extends ContentMergeViewer implements IAdaptable {
 
 	private void revealInitialDiff(Object right, Position leftRange, Position rightRange) {
 		if (isPatchHunk()) {
-			if (right != null && Adapters.adapt(right, IHunk.class) != null) {
+			// scroll the pane showing the local content to the hunk position
+			if (Utilities.isPatchHunkResult(right)) {
 				fLeft.getSourceViewer().setTopIndex(getHunkStart());
 			} else {
 				fRight.getSourceViewer().setTopIndex(getHunkStart());
@@ -3886,7 +3888,7 @@ public class TextMergeViewer extends ContentMergeViewer implements IAdaptable {
 
 		if (fDirectionLabel != null) {
 			if (fHighlightRanges && fCurrentDiff != null && isThreeWay() && !isIgnoreAncestor()) {
-				fDirectionLabel.setImage(fCurrentDiff.getImage());
+				fDirectionLabel.setImage(getDirectionImage(fCurrentDiff));
 			} else {
 				fDirectionLabel.setImage(null);
 			}
@@ -4003,9 +4005,52 @@ public class TextMergeViewer extends ContentMergeViewer implements IAdaptable {
 		getCompareConfiguration().getContainer().setStatusMessage(s);
 	}
 
+	/**
+	 * Returns the kind of the given diff used to show its direction (direction
+	 * image, status line and colors). For patch preview inputs the ancestor
+	 * (local content) matches the right side, so the computed
+	 * {@link RangeDifference#LEFT} and {@link RangeDifference#RIGHT} directions
+	 * are inverted to show the changes as incoming from the patch result (left
+	 * side) to the local content (right side).
+	 * <p>
+	 * Note: the merge logic must use {@link Diff#getKind()}.
+	 */
+	private int getDirectionKind(Diff diff) {
+		int kind = diff.getKind();
+		if (Utilities.isPatchResultOnLeft(getInput())) {
+			if (kind == RangeDifference.LEFT) {
+				return RangeDifference.RIGHT;
+			}
+			if (kind == RangeDifference.RIGHT) {
+				return RangeDifference.LEFT;
+			}
+		}
+		return kind;
+	}
+
+	/**
+	 * Returns the image showing the direction of the given diff, see
+	 * {@link #getDirectionKind(Diff)}.
+	 */
+	private Image getDirectionImage(Diff diff) {
+		int kind = getDirectionKind(diff);
+		if (kind == diff.getKind()) {
+			return diff.getImage();
+		}
+		// same mapping as in Diff.getImage(), but for the inverted kind
+		boolean mirrored = getCompareConfiguration().isMirrored();
+		int direction;
+		if (kind == RangeDifference.RIGHT) {
+			direction = mirrored ? Differencer.RIGHT : Differencer.LEFT;
+		} else {
+			direction = mirrored ? Differencer.LEFT : Differencer.RIGHT;
+		}
+		return getCompareConfiguration().getImage(Differencer.CHANGE + direction);
+	}
+
 	private String getDiffType(Diff diff) {
 		String s= ""; 	//$NON-NLS-1$
-		switch(diff.getKind()) {
+		switch(getDirectionKind(diff)) {
 		case RangeDifference.LEFT:
 			s= getCompareConfiguration().isMirrored() ?
 					CompareMessages.TextMergeViewer_direction_incoming :
@@ -5027,7 +5072,7 @@ public class TextMergeViewer extends ContentMergeViewer implements IAdaptable {
 
 	private ColorPalette getColorPalette(Diff diff, boolean showAdditionRemoval) {
 		if (isThreeWay() && !isIgnoreAncestor()) {
-			switch (diff.getKind()) {
+			switch (getDirectionKind(diff)) {
 			case RangeDifference.RIGHT:
 				if (!getCompareConfiguration().isMirrored()) {
 					return incomingPalette;

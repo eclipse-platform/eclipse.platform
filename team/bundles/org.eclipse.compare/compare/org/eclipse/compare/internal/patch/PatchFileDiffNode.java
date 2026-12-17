@@ -29,10 +29,20 @@ public class PatchFileDiffNode extends PatchDiffNode implements IContentChangeLi
 
 	private final FileDiffResult result;
 
+	/**
+	 * Creates a node with the patched file on the left side and the local
+	 * (unpatched) file on the right side.
+	 */
 	public static PatchFileDiffNode createDiffNode(DiffNode parent, FileDiffResult result) {
-		return new PatchFileDiffNode(result, parent, getKind(result), getAncestorElement(result), getLeftElement(result), getRightElement(result));
+		return new PatchFileDiffNode(result, parent, getKind(result), getAncestorElement(result),
+				getRightElement(result), getLocalElement(result));
 	}
 
+	/**
+	 * @return the kind of the change. The direction is always
+	 *         {@link Differencer#RIGHT}, so the tree icons show the change going
+	 *         from the local file to the patched file.
+	 */
 	public static int getKind(FileDiffResult result) {
 		if (!result.hasMatches()) {
 			return Differencer.NO_CHANGE;
@@ -65,7 +75,7 @@ public class PatchFileDiffNode extends PatchDiffNode implements IContentChangeLi
 		return new PatchFileTypedElement(result, true);
 	}
 
-	private static ITypedElement getLeftElement(FileDiffResult result) {
+	private static ITypedElement getLocalElement(FileDiffResult result) {
 		return new PatchFileTypedElement(result, false);
 	}
 
@@ -91,11 +101,14 @@ public class PatchFileDiffNode extends PatchDiffNode implements IContentChangeLi
 	@Override
 	public void add(IDiffElement diff) {
 		super.add(diff);
-		// Listen for content changes in unmatched children so we can fire an input change
+		// Listen for content changes in unmatched children so we can fire an input change.
+		// The local content is on the right side in the patch preview and on the left
+		// side in the Synchronize view, the patch hunk side is no content change notifier.
 		if (diff instanceof HunkDiffNode node) {
-			Object left = node.getLeft();
-			if (left instanceof IContentChangeNotifier notifier) {
-				notifier.addContentChangeListener(this);
+			for (Object side : new Object[] { node.getLeft(), node.getRight() }) {
+				if (side instanceof IContentChangeNotifier notifier) {
+					notifier.addContentChangeListener(this);
+				}
 			}
 		}
 	}

@@ -41,6 +41,14 @@ public class HunkTypedElement implements ITypedElement, IEncodedStreamContentAcc
 		this.fFullContext = fullContext;
 	}
 
+	/**
+	 * @return {@code true} if this element represents the hunk content after
+	 *         the patch is applied
+	 */
+	public boolean isAfterState() {
+		return fIsAfterState;
+	}
+
 	@Override
 	public Image getImage() {
 		LocalResourceManager imageCache = PatchCompareEditorInput.getImageCache(fHunkResult.getDiffResult().getConfiguration());

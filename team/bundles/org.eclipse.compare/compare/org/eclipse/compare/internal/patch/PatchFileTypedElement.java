@@ -42,6 +42,14 @@ public class PatchFileTypedElement implements ITypedElement,
 		this.isAfterState = isAfterState;
 	}
 
+	/**
+	 * @return {@code true} if this element represents the file content after
+	 *         the patch is applied
+	 */
+	public boolean isAfterState() {
+		return isAfterState;
+	}
+
 	@Override
 	public Image getImage() {
 		IFile file = getPatcher().getTargetFile(result.getDiff());
