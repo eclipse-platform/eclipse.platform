@@ -865,12 +865,15 @@ public class ConsoleView extends PageBookView implements IConsoleView, IConsoleL
 	public void setWordWrap(boolean wordWrap) {
 		fWordWrap = wordWrap;
 
-		IWorkbenchPart part = getSite().getPart();
-		if (part instanceof PageBookView pagebookView) {
-			Control control = pagebookView.getCurrentPage().getControl();
-			if (control instanceof StyledText styledText) {
-				styledText.setWordWrap(wordWrap);
-			}
+		// current page can be null if the page is not yet created / shown,
+		// word wrap will be applied to the page in showPageRec() then
+		IPage page = getCurrentPage();
+		if (page == null) {
+			return;
+		}
+		Control control = page.getControl();
+		if (control instanceof StyledText styledText && !styledText.isDisposed()) {
+			styledText.setWordWrap(wordWrap);
 		}
 	}
 
