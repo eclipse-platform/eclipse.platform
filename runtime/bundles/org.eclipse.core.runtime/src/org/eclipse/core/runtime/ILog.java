@@ -15,6 +15,7 @@
 package org.eclipse.core.runtime;
 
 import org.eclipse.core.internal.runtime.InternalPlatform;
+import org.eclipse.core.internal.runtime.Log;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.FrameworkUtil;
 
@@ -157,7 +158,10 @@ public interface ILog {
 	 */
 	public static ILog of(Class<?> clazz) {
 		Bundle bundle = FrameworkUtil.getBundle(clazz);
-		return InternalPlatform.getDefault().getLog(bundle);
+		if (bundle == null && !Platform.isRunning()) {
+			return new Log.ConsoleLog(clazz);
+		}
+		return of(bundle);
 	}
 
 	/**
