@@ -15,7 +15,6 @@ package org.eclipse.compare.tests.performance;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
@@ -28,7 +27,6 @@ import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Optional;
-import java.util.function.BooleanSupplier;
 
 import org.eclipse.compare.CompareConfiguration;
 import org.eclipse.compare.CompareEditorInput;
@@ -45,6 +43,7 @@ import org.eclipse.compare.internal.IMergeViewerTestAdapter;
 import org.eclipse.compare.internal.merge.DocumentMerger;
 import org.eclipse.compare.internal.merge.DocumentMerger.IDocumentMergerInput;
 import org.eclipse.compare.structuremergeviewer.DiffNode;
+import org.eclipse.compare.tests.DisplayUtils;
 import org.eclipse.compare.tests.ReflectionUtils;
 import org.eclipse.compare.unifieddiff.UnifiedDiff;
 import org.eclipse.compare.unifieddiff.UnifiedDiffMode;
@@ -63,7 +62,6 @@ import org.eclipse.jface.text.source.Annotation;
 import org.eclipse.jface.text.source.IAnnotationModel;
 import org.eclipse.jface.viewers.Viewer;
 import org.eclipse.swt.graphics.Image;
-import org.eclipse.swt.widgets.Display;
 import org.eclipse.ui.IWorkbenchPage;
 import org.eclipse.ui.PlatformUI;
 import org.eclipse.ui.ide.IDE;
@@ -159,7 +157,7 @@ public class CompareOpenPerformanceTest {
 		long start = System.nanoTime();
 		long[] textReadyAt = { -1 };
 		CompareUI.openCompareEditor(input);
-		pumpUntil(() -> {
+		DisplayUtils.pumpUntil(() -> {
 			CompareViewerSwitchingPane pane = contentPane(input);
 			Viewer viewer = pane == null ? null : pane.getViewer();
 			if (viewer != null && textReadyAt[0] < 0) {
@@ -168,7 +166,7 @@ public class CompareOpenPerformanceTest {
 			IMergeViewerTestAdapter adapter = viewer == null ? null
 					: Adapters.adapt(viewer, IMergeViewerTestAdapter.class);
 			return adapter != null && adapter.getChangesCount() > 0;
-		}, "compare editor did not report a diff"); //$NON-NLS-1$
+		}, "compare editor did not report a diff", TIMEOUT_MILLIS); //$NON-NLS-1$
 		long diffReadyAt = System.nanoTime();
 
 		record(scenario, info, millis(start, textReadyAt[0]), millis(start, diffReadyAt));
@@ -183,19 +181,20 @@ public class CompareOpenPerformanceTest {
 		IWorkbenchPage page = activePage();
 		long start = System.nanoTime();
 		ITextEditor editor = (ITextEditor) IDE.openEditor(page, file);
-		pumpUntil(() -> editor.getAdapter(ITextViewer.class) != null,
-				"text editor did not open"); //$NON-NLS-1$
+		DisplayUtils.pumpUntil(() -> editor.getAdapter(ITextViewer.class) != null,
+				"text editor did not open", TIMEOUT_MILLIS); //$NON-NLS-1$
 		long textReadyAt = System.nanoTime();
 
 		IAnnotationModel model = editor.getDocumentProvider().getAnnotationModel(editor.getEditorInput());
 		assertNotNull(model, "annotation model must not be null"); //$NON-NLS-1$
 		UnifiedDiff.create(editor, content[1], UnifiedDiffMode.REVERT_MODE).open();
-		pumpUntil(() -> hasUnifiedDiffAnnotation(model), "unified diff annotations did not appear"); //$NON-NLS-1$
+		DisplayUtils.pumpUntil(() -> hasUnifiedDiffAnnotation(model), "unified diff annotations did not appear", //$NON-NLS-1$
+				TIMEOUT_MILLIS);
 		long diffReadyAt = System.nanoTime();
 
 		record(scenario, info, millis(start, textReadyAt), millis(start, diffReadyAt));
 		page.closeAllEditors(false);
-		processQueuedEvents();
+		DisplayUtils.processQueuedEvents();
 	}
 
 	private void measureDocumentMerger(Scenario scenario, RepetitionInfo info) throws Exception {
@@ -468,39 +467,12 @@ public class CompareOpenPerformanceTest {
 		}
 	}
 
-	private static void pumpUntil(BooleanSupplier condition, String failMessage) {
-		Display display = Display.getCurrent();
-		long deadline = System.currentTimeMillis() + TIMEOUT_MILLIS;
-		Runnable[] wake = new Runnable[1];
-		wake[0] = () -> display.timerExec(50, wake[0]);
-		display.timerExec(50, wake[0]);
-		try {
-			while (!condition.getAsBoolean()) {
-				if (System.currentTimeMillis() > deadline) {
-					fail(failMessage + " within " + TIMEOUT_MILLIS + "ms"); //$NON-NLS-1$ //$NON-NLS-2$
-				}
-				if (!display.readAndDispatch()) {
-					display.sleep();
-				}
-			}
-		} finally {
-			display.timerExec(-1, wake[0]);
-		}
-	}
-
 	private void closeAllEditors() {
 		IWorkbenchPage page = activePage();
 		if (page != null) {
 			page.closeAllEditors(false);
 		}
-		processQueuedEvents();
-	}
-
-	private void processQueuedEvents() {
-		Display display = Display.getCurrent();
-		while (display.readAndDispatch()) {
-			// drain the event queue
-		}
+		DisplayUtils.processQueuedEvents();
 	}
 
 	private static IWorkbenchPage activePage() {
