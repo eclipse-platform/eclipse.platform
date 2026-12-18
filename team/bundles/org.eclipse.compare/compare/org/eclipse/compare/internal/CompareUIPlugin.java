@@ -949,8 +949,8 @@ public final class CompareUIPlugin extends AbstractUIPlugin {
 
 	/**
 	 * Returns whether the classic compare editor may offer a switch to the unified
-	 * diff for the given input. The unified diff is still experimental, so the
-	 * switch stays hidden until the preference that enables it is set.
+	 * diff for the given input. The switch is hidden when the unified diff is
+	 * disabled in the preferences.
 	 */
 	public static boolean canOfferUnifiedDiffSwitch(CompareEditorInput input) {
 		if (input == null) {
