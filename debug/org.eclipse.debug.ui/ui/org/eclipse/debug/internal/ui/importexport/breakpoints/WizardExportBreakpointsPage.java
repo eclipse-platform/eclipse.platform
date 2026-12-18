@@ -27,7 +27,6 @@ import org.eclipse.debug.internal.core.IInternalDebugCoreConstants;
 import org.eclipse.debug.internal.ui.IDebugHelpContextIds;
 import org.eclipse.debug.internal.ui.IInternalDebugUIConstants;
 import org.eclipse.debug.internal.ui.SWTFactory;
-import org.eclipse.debug.internal.ui.views.breakpoints.BreakpointsViewer;
 import org.eclipse.debug.ui.DebugUITools;
 import org.eclipse.debug.ui.actions.ExportBreakpointsOperation;
 import org.eclipse.jface.dialogs.Dialog;
@@ -114,11 +113,7 @@ public class WizardExportBreakpointsPage extends WizardPage implements Listener 
 	 * Handles the select all button pressed
 	 */
 	private void handleSelectAllPressed() {
-		BreakpointsViewer viewer = fTView.getViewer();
-		viewer.getTree().selectAll();
-		viewer.setCheckedElements(viewer.getStructuredSelection().toArray());
-		viewer.setGrayedElements();
-		viewer.getTree().deselectAll();
+		fTView.selectAll();
 		setPageComplete(detectPageComplete());
 	}
 
@@ -126,9 +121,7 @@ public class WizardExportBreakpointsPage extends WizardPage implements Listener 
 	 * Handles the de-select all button pressed
 	 */
 	private void handleDeselectAllPressed() {
-		BreakpointsViewer viewer = fTView.getViewer();
-		viewer.setCheckedElements(new Object[] {});
-		viewer.setGrayedElements();
+		fTView.deselectAll();
 		setPageComplete(detectPageComplete());
 	}
 
