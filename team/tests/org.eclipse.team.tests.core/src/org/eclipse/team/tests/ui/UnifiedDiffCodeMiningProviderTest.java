@@ -1719,6 +1719,158 @@ public class UnifiedDiffCodeMiningProviderTest {
 		}
 	}
 
+	@Test
+	public void testClickHeaderOverlayFollowsEditorFontAndMiningBounds() throws Exception {
+		assertClickOverlayFollowsEditorFontAndMiningBounds(false);
+	}
+
+	@Test
+	public void testClickFooterOverlayFollowsEditorFontAndMiningBounds() throws Exception {
+		assertClickOverlayFollowsEditorFontAndMiningBounds(true);
+	}
+
+	@Test
+	public void testClickHeaderOverlayUpdatesEffectiveLineSpacing() throws Exception {
+		assertClickOverlayUpdatesEffectiveLineSpacing(false);
+	}
+
+	@Test
+	public void testClickFooterOverlayUpdatesEffectiveLineSpacing() throws Exception {
+		assertClickOverlayUpdatesEffectiveLineSpacing(true);
+	}
+
+	private void assertClickOverlayUpdatesEffectiveLineSpacing(boolean footer) throws Exception {
+		viewer.unconfigure();
+		viewer.configure(new SourceViewerConfiguration());
+		String oldLines = "old first\nold second\nold third";
+		String newLines = "new first\nnew second\nnew third";
+		switchToDocument(new Document(footer ? "common\n" + oldLines : oldLines + "\ncommon"));
+		assertTrue(open(footer ? "common\n" + newLines + "\n" : newLines + "\ncommon").isOK());
+		ICodeMining mining = footer ? footerMining() : headerMining();
+		StyledText textWidget = viewer.getTextWidget();
+		textWidget.setSize(600, 400);
+		int originalLineSpacing = textWidget.getLineSpacing();
+		Image image = new Image(display, 600, 400);
+		try {
+			textWidget.setLineSpacing(3);
+			draw(mining, image);
+			mining.getAction().accept(null);
+			StyledText overlay = (StyledText) textWidget.getChildren()[0];
+			assertTrue(overlay.getLineCount() > 1, "the fixture must exercise multiple overlay rows");
+			assertOverlayRowPositions(overlay, miningRowHeight(mining, textWidget));
+
+			for (int spacing : new int[] { 0, 5, 0 }) {
+				textWidget.setLineSpacing(spacing);
+				repaintMining(mining, image, 0, 0);
+				assertOverlayRowPositions(overlay, miningRowHeight(mining, textWidget));
+			}
+		} finally {
+			for (Control child : textWidget.getChildren()) {
+				child.dispose();
+			}
+			textWidget.setLineSpacing(originalLineSpacing);
+			mining.dispose();
+			image.dispose();
+		}
+	}
+
+	private static void assertOverlayRowPositions(StyledText overlay, int rowHeight) {
+		for (int line = 0; line < overlay.getLineCount(); line++) {
+			assertEquals(line * rowHeight, overlay.getLocationAtOffset(overlay.getOffsetAtLine(line)).y,
+					"overlay row " + line + " must stay aligned with the mining");
+		}
+		assertThat(overlay.getLinePixel(overlay.getLineCount())).as("all overlay rows fit in the mining bounds")
+				.isLessThanOrEqualTo(overlay.getBounds().height);
+	}
+
+	private void assertClickOverlayFollowsEditorFontAndMiningBounds(boolean footer) throws Exception {
+		switchToDocument(new Document(footer ? "common\nold first\nold second\nold third"
+				: "old first\nold second\nold third\ncommon"));
+		IStatus status = UnifiedDiffManager.open(viewer, document, model, null,
+				footer ? "common\nnew first\nnew second\nnew third\n"
+						: "new first\nnew second\nnew third\ncommon", MODE, null, null, null, null,
+				MergeViewerContentProvider.LEFT_CONTRIBUTOR, MergeViewerContentProvider.RIGHT_CONTRIBUTOR,
+				true, CONTEXT_LINES);
+		assertTrue(status.isOK(), "open() should succeed: " + status);
+		ICodeMining mining = footer ? footerMining() : headerMining();
+		StyledText textWidget = viewer.getTextWidget();
+		textWidget.setSize(600, 400);
+		Font originalFont = textWidget.getFont();
+		int originalLineSpacing = textWidget.getLineSpacing();
+		FontData[] largerData = originalFont.getFontData();
+		FontData[] smallerData = originalFont.getFontData();
+		for (FontData fontData : largerData) {
+			fontData.setHeight(fontData.getHeight() + 4);
+		}
+		for (FontData fontData : smallerData) {
+			fontData.setHeight(Math.max(1, fontData.getHeight() - 2));
+		}
+		Font largerFont = new Font(display, largerData);
+		Font smallerFont = new Font(display, smallerData);
+		Image image = new Image(display, 600, 400);
+		try {
+			draw(mining, image);
+			int paintListeners = textWidget.getListeners(SWT.Paint).length;
+			mining.getAction().accept(null);
+			StyledText overlay = (StyledText) textWidget.getChildren()[0];
+			Rectangle originalBounds = overlay.getBounds();
+			String originalText = overlay.getText();
+			overlay.setSelection(0, originalText.length());
+			StyleRange[] originalStyles = overlay.getStyleRanges();
+
+			textWidget.setFont(largerFont);
+			textWidget.setLineSpacing(originalLineSpacing + 2);
+			Point largerExtent = repaintMining(mining, image, 10, 20);
+			assertEquals(largerFont, overlay.getFont(), "zooming in updates the open overlay font");
+			assertOverlayRowPositions(overlay, miningRowHeight(mining, textWidget));
+			assertEquals(new Rectangle(10, 20, largerExtent.x, largerExtent.y), overlay.getBounds(),
+					"the overlay follows the repainted mining's size and position");
+			assertTrue(overlay.getBounds().height > originalBounds.height, "zooming in grows the overlay");
+
+			textWidget.setFont(smallerFont);
+			textWidget.setLineSpacing(originalLineSpacing);
+			Point smallerExtent = repaintMining(mining, image, 5, 8);
+			assertEquals(smallerFont, overlay.getFont(), "zooming out updates the same overlay font");
+			assertOverlayRowPositions(overlay, miningRowHeight(mining, textWidget));
+			assertEquals(new Rectangle(5, 8, smallerExtent.x, smallerExtent.y), overlay.getBounds());
+			assertTrue(smallerExtent.y < largerExtent.y, "zooming out shrinks the overlay");
+			assertEquals(originalText, overlay.getText());
+			assertEquals(originalText, overlay.getSelectionText(), "zooming preserves the selection");
+			assertThat(overlay.getStyleRanges()).containsExactly(originalStyles);
+
+			overlay.dispose();
+			assertEquals(paintListeners, textWidget.getListeners(SWT.Paint).length,
+					"closing the overlay removes its layout listener");
+			repaintMining(mining, image, 0, 0);
+		} finally {
+			for (Control child : textWidget.getChildren()) {
+				child.dispose();
+			}
+			textWidget.setFont(originalFont);
+			textWidget.setLineSpacing(originalLineSpacing);
+			mining.dispose();
+			image.dispose();
+			largerFont.dispose();
+			smallerFont.dispose();
+		}
+	}
+
+	private Point repaintMining(ICodeMining mining, Image image, int miningX, int miningY) {
+		StyledText textWidget = viewer.getTextWidget();
+		GC gc = new GC(image);
+		try {
+			Point extent = mining.draw(gc, textWidget, null, miningX, miningY);
+			Event paint = new Event();
+			paint.gc = gc;
+			paint.width = image.getBounds().width;
+			paint.height = image.getBounds().height;
+			textWidget.notifyListeners(SWT.Paint, paint);
+			return extent;
+		} finally {
+			gc.dispose();
+		}
+	}
+
 	private void draw(ICodeMining mining, Image image) {
 		GC gc = new GC(image);
 		try {
