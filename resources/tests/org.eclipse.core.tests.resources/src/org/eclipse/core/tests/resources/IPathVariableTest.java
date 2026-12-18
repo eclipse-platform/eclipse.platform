@@ -34,7 +34,9 @@ import java.util.List;
 import org.eclipse.core.filesystem.URIUtil;
 import org.eclipse.core.internal.resources.ICoreConstants;
 import org.eclipse.core.internal.resources.Project;
+import org.eclipse.core.internal.resources.ProjectDescription;
 import org.eclipse.core.internal.resources.ProjectInfo;
+import org.eclipse.core.internal.resources.VariableDescription;
 import org.eclipse.core.internal.utils.FileUtil;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IPathVariableChangeEvent;
@@ -42,9 +44,12 @@ import org.eclipse.core.resources.IPathVariableChangeListener;
 import org.eclipse.core.resources.IPathVariableManager;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
+import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.Platform;
+import org.eclipse.core.runtime.preferences.IEclipsePreferences;
+import org.eclipse.core.runtime.preferences.InstanceScope;
 import org.eclipse.core.tests.resources.util.WorkspaceResetExtension;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -56,6 +61,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
  */
 @ExtendWith(WorkspaceResetExtension.class)
 public class IPathVariableTest {
+	private static final String VARIABLE_PREFIX = "pathvariable."; //$NON-NLS-1$
 
 	IPathVariableManager manager = null;
 	IProject project = null;
@@ -653,4 +659,75 @@ public class IPathVariableTest {
 		invalidFile.getLocationURI();
 	}
 
+	/**
+	 * @see <a href=
+	 *      "https://github.com/eclipse-platform/eclipse.platform.ui/issues/4351">Issue
+	 *      4351</a>
+	 */
+	@Test
+	public void testDeleteInvalidWorkspaceVariable() throws CoreException {
+		final IPath filePath = IPath.fromOSString("someFile");
+		final String varName = "invalid-key";
+		final String varKey = VARIABLE_PREFIX + varName;
+
+		final IEclipsePreferences preferences = InstanceScope.INSTANCE.getNode(ResourcesPlugin.PI_RESOURCES);
+		preferences.put(varKey, filePath.toOSString());
+
+		final IPathVariableManager workspaceManager = getWorkspace().getPathVariableManager();
+		final URI pathVariable = workspaceManager.getURIValue(varName);
+
+		assertNotNull(pathVariable);
+		assertEquals("someFile", pathVariable.getPath());
+
+		workspaceManager.setURIValue(varName, null);
+
+		assertNull(workspaceManager.getURIValue(varName));
+		assertNull(preferences.get(varKey, null));
+	}
+
+	/**
+	 * @see <a href=
+	 *      "https://github.com/eclipse-platform/eclipse.platform.ui/issues/4351">Issue
+	 *      4351</a>
+	 */
+	@Test
+	public void testSetInvalidWorkspaceVariable() {
+		final IPath filePath = IPath.fromOSString("someFile");
+		final IPathVariableManager workspaceManager = getWorkspace().getPathVariableManager();
+		assertThrows(CoreException.class, () -> workspaceManager.setURIValue("invalid-key", filePath.toPath().toUri()));
+	}
+
+	/**
+	 * @see <a href=
+	 *      "https://github.com/eclipse-platform/eclipse.platform.ui/issues/4351">Issue
+	 *      4351</a>
+	 */
+	@Test
+	public void testDeleteInvalidProjectVariable() throws CoreException {
+		final String varName = "invalid-key";
+
+		ProjectDescription projectDescription = ((Project) project).internalGetDescription();
+		projectDescription.setVariableDescription(varName, new VariableDescription(varName, "someFile"));
+
+		final URI pathVariable = manager.getURIValue(varName);
+
+		assertNotNull(pathVariable);
+		assertEquals("someFile", pathVariable.getPath());
+
+		manager.setURIValue(varName, null);
+
+		assertNull(manager.getURIValue(varName));
+		assertNull(projectDescription.getVariables());
+	}
+
+	/**
+	 * @see <a href=
+	 *      "https://github.com/eclipse-platform/eclipse.platform.ui/issues/4351">Issue
+	 *      4351</a>
+	 */
+	@Test
+	public void testSetInvalidProjectVariable() {
+		final IPath filePath = IPath.fromOSString("someFile");
+		assertThrows(CoreException.class, () -> manager.setURIValue("invalid-key", filePath.toPath().toUri()));
+	}
 }
