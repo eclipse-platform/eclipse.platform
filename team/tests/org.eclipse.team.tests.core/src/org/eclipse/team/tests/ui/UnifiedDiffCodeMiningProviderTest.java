@@ -32,7 +32,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
@@ -56,9 +59,11 @@ import org.eclipse.jface.text.BadLocationException;
 import org.eclipse.jface.text.Document;
 import org.eclipse.jface.text.IDocument;
 import org.eclipse.jface.text.IRegion;
+import org.eclipse.jface.text.ITextPresentationListener;
 import org.eclipse.jface.text.ITextViewer;
 import org.eclipse.jface.text.Position;
 import org.eclipse.jface.text.TextAttribute;
+import org.eclipse.jface.text.TextPresentation;
 import org.eclipse.jface.text.WhitespaceCharacterPainter;
 import org.eclipse.jface.text.codemining.ICodeMining;
 import org.eclipse.jface.text.codemining.ICodeMiningProvider;
@@ -699,6 +704,7 @@ public class UnifiedDiffCodeMiningProviderTest {
 			assertEquals(new Point(measuredRectangle[0].width, measuredRectangle[0].height), size,
 					context + ": must retain measured extent after cache invalidation");
 			assertNull(painting[0].getLastRectangle(), context + ": disposal must clear the cached rectangle");
+			assertNull(footerRenderCache(painting[0]), context + ": disposal must not publish a render cache");
 			assertTrue(size.x >= 0 && size.x < bounds.width - 2,
 					context + ": samples must be beyond the label and before the right edge");
 			int sampleX = size.x + (bounds.width - size.x) / 2;
@@ -1716,6 +1722,671 @@ public class UnifiedDiffCodeMiningProviderTest {
 			paintingFooter.dispose();
 			deletionColor.dispose();
 			detailedDiffColor.dispose();
+		}
+	}
+
+	@Test
+	public void testCancelledFooterConstructionDoesNotRegisterPresentationListener() throws Exception {
+		UnifiedDiffFooterCodeMining original = styledFooterFixture();
+		AtomicInteger registrations = new AtomicInteger();
+		AtomicInteger backgroundRegistrations = new AtomicInteger();
+		AtomicInteger removals = new AtomicInteger();
+		AtomicInteger backgroundRemovals = new AtomicInteger();
+		ProjectionViewer paintingViewer = new ProjectionViewer(shell, null, null, false, SWT.V_SCROLL) {
+			@Override
+			public void addTextPresentationListener(ITextPresentationListener listener) {
+				registrations.incrementAndGet();
+				if (Display.getCurrent() == null) {
+					backgroundRegistrations.incrementAndGet();
+				}
+				super.addTextPresentationListener(listener);
+			}
+
+			@Override
+			public void removeTextPresentationListener(ITextPresentationListener listener) {
+				removals.incrementAndGet();
+				if (Display.getCurrent() == null) {
+					backgroundRemovals.incrementAndGet();
+				}
+				super.removeTextPresentationListener(listener);
+			}
+		};
+		paintingViewer.setDocument(document);
+		CountDownLatch started = new CountDownLatch(1);
+		CountDownLatch release = new CountDownLatch(1);
+		CountDownLatch finished = new CountDownLatch(1);
+		AtomicReference<UnifiedDiffFooterCodeMining> constructed = new AtomicReference<>();
+		CompletableFuture<List<ICodeMining>> result = CompletableFuture.supplyAsync(() -> {
+			started.countDown();
+			try {
+				assertTrue(release.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+				UnifiedDiffFooterCodeMining footer = new UnifiedDiffFooterCodeMining(document, provider,
+						original.getUnifiedDiff(), original.getTabWidth(), original.getDeletionBackgroundColor(),
+						original.getDetailedDiffColor(), null, paintingViewer);
+				constructed.set(footer);
+				return List.of(footer);
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				throw new AssertionError(e);
+			} finally {
+				finished.countDown();
+			}
+		});
+		try {
+			assertTrue(started.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+			assertTrue(result.cancel(false));
+			release.countDown();
+			assertTrue(finished.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+			assertNotNull(constructed.get(), "cancellation does not stop an already running supplier");
+			assertEquals(0, registrations.get(), "an undelivered footer must not be retained by the viewer");
+			constructed.get().getLabel();
+			constructed.get().getRowHeight(paintingViewer.getTextWidget());
+			assertEquals(1, registrations.get(), "UI-side use registers the listener only once");
+			assertEquals(0, backgroundRegistrations.get(), "listener registration stays on the UI thread");
+			CompletableFuture.runAsync(constructed.get()::dispose).get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+			waitForPendingWork();
+			assertEquals(1, removals.get(), "disposal removes the registered listener");
+			assertEquals(0, backgroundRemovals.get(), "listener removal stays on the UI thread");
+			constructed.get().getLabel();
+			assertEquals(1, registrations.get(), "a disposed footer cannot register again");
+		} finally {
+			release.countDown();
+			finished.await(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+			if (constructed.get() != null) {
+				constructed.get().dispose();
+			}
+			original.dispose();
+			paintingViewer.getControl().dispose();
+		}
+	}
+
+	@Test
+	public void testHeaderCacheRecordedWithEmptyClipMatchesVisiblePaint() throws Exception {
+		switchToDocument(new Document("old line\ncommon"));
+		assertTrue(open("public public public changed\ncommon").isOK());
+		UnifiedDiffLineHeaderCodeMining original = headerMining();
+		List<UnifiedDiffLineHeaderCodeMining> headers = new ArrayList<>();
+		for (int i = 0; i < 2; i++) {
+			Position position = original.getPosition();
+			headers.add(new UnifiedDiffLineHeaderCodeMining(new Position(position.offset, position.length), provider,
+					original.getUnifiedDiff(), original.getTabWidth(), original.getDeletionBackgroundColor(),
+					original.getDetailedDiffColor(), null, viewer));
+		}
+		Image cached = new Image(display, 600, 220);
+		Image fresh = new Image(display, 600, 220);
+		viewer.getTextWidget().setSize(600, 220);
+		IPreferenceStore store = EditorsUI.getPreferenceStore();
+		boolean oldWhitespace = store.getBoolean(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS);
+		boolean oldEnclosed = store.getBoolean(AbstractTextEditor.PREFERENCE_SHOW_ENCLOSED_SPACES);
+		int oldAlpha = store.getInt(AbstractTextEditor.PREFERENCE_WHITESPACE_CHARACTER_ALPHA_VALUE);
+		try {
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, true);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_ENCLOSED_SPACES, true);
+			store.setValue(AbstractTextEditor.PREFERENCE_WHITESPACE_CHARACTER_ALPHA_VALUE, 128);
+			GC gc = new GC(cached);
+			try {
+				gc.setAdvanced(true);
+				assumeTrue(gc.getAdvanced(), "the platform must support advanced rendering");
+				gc.setAdvanced(false);
+				gc.setClipping(0, 0, 0, 0);
+				headers.get(0).draw(gc, viewer.getTextWidget(), null, 0, 0);
+				assertTrue(gc.getAdvanced(), "empty-clip recording must retain renderer-affecting alpha transitions");
+			} finally {
+				gc.dispose();
+			}
+			List<Image> images = List.of(cached, fresh);
+			for (int i = 0; i < images.size(); i++) {
+				gc = new GC(images.get(i));
+				try {
+					gc.setBackground(display.getSystemColor(SWT.COLOR_WHITE));
+					gc.fillRectangle(images.get(i).getBounds());
+					headers.get(i).draw(gc, viewer.getTextWidget(), null, 0, 0);
+				} finally {
+					gc.dispose();
+				}
+			}
+			assertEquals(0, differentPixels(cached, fresh), "empty-clip recording must preserve visible header geometry");
+		} finally {
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, oldWhitespace);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_ENCLOSED_SPACES, oldEnclosed);
+			store.setValue(AbstractTextEditor.PREFERENCE_WHITESPACE_CHARACTER_ALPHA_VALUE, oldAlpha);
+			cached.dispose();
+			fresh.dispose();
+			headers.forEach(ICodeMining::dispose);
+			original.dispose();
+		}
+	}
+
+	@Test
+	public void testHeaderCacheUsesCurrentAlphaForOrdinaryText() throws Exception {
+		switchToDocument(new Document("old line\ncommon"));
+		assertTrue(open("public new line\ncommon").isOK());
+		UnifiedDiffLineHeaderCodeMining original = headerMining();
+		List<UnifiedDiffLineHeaderCodeMining> headers = new ArrayList<>();
+		for (int i = 0; i < 2; i++) {
+			Position position = original.getPosition();
+			headers.add(new UnifiedDiffLineHeaderCodeMining(new Position(position.offset, position.length), provider,
+					original.getUnifiedDiff(), original.getTabWidth(), original.getDeletionBackgroundColor(),
+					original.getDetailedDiffColor(), null, viewer));
+		}
+		Image cached = new Image(display, 600, 220);
+		Image fresh = new Image(display, 600, 220);
+		viewer.getTextWidget().setSize(600, 220);
+		IPreferenceStore store = EditorsUI.getPreferenceStore();
+		boolean oldWhitespace = store.getBoolean(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS);
+		try {
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, false);
+			GC gc = new GC(cached);
+			try {
+				gc.setAlpha(143);
+				headers.get(0).draw(gc, viewer.getTextWidget(), null, 0, 0);
+			} finally {
+				gc.dispose();
+			}
+			List<Image> images = List.of(cached, fresh);
+			for (int i = 0; i < images.size(); i++) {
+				gc = new GC(images.get(i));
+				try {
+					gc.setBackground(display.getSystemColor(SWT.COLOR_WHITE));
+					gc.fillRectangle(images.get(i).getBounds());
+					headers.get(i).draw(gc, viewer.getTextWidget(), null, 0, 0);
+				} finally {
+					gc.dispose();
+				}
+			}
+			assertEquals(0, differentPixels(cached, fresh), "header text must use the current alpha after cache reuse");
+		} finally {
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, oldWhitespace);
+			cached.dispose();
+			fresh.dispose();
+			headers.forEach(ICodeMining::dispose);
+			original.dispose();
+		}
+	}
+
+	private UnifiedDiffFooterCodeMining styledFooterFixture() throws Exception {
+		switchToDocument(new Document("line 0\noriginal"));
+		assertTrue(open("line 0\npublic\t value changed;  \r\npublic public changed\r\n\r\n", MODE).isOK());
+		UnifiedDiffFooterCodeMining original = footerMining();
+		UnifiedDiffFooterCodeMining painting = new UnifiedDiffFooterCodeMining(document, provider,
+				original.getUnifiedDiff(), original.getTabWidth(), original.getDeletionBackgroundColor(),
+				original.getDetailedDiffColor(), null, viewer);
+		original.dispose();
+		return painting;
+	}
+
+	private static Object footerRenderCache(UnifiedDiffFooterCodeMining footer) throws Exception {
+		return footerField(footer, "renderCache");
+	}
+
+	private static Object footerField(UnifiedDiffFooterCodeMining footer, String name) throws Exception {
+		var field = UnifiedDiffFooterCodeMining.class.getDeclaredField(name);
+		field.setAccessible(true);
+		return field.get(footer);
+	}
+
+	private void paintFooter(UnifiedDiffFooterCodeMining footer, Image image, int x, int y, Rectangle clip) {
+		GC gc = new GC(image);
+		try {
+			gc.setBackground(display.getSystemColor(SWT.COLOR_WHITE));
+			gc.fillRectangle(image.getBounds());
+			gc.setClipping(clip);
+			Font font = gc.getFont();
+			Color background = gc.getBackground();
+			Color foreground = gc.getForeground();
+			int alpha = gc.getAlpha();
+			footer.draw(gc, viewer.getTextWidget(), null, x, y);
+			assertEquals(clip, gc.getClipping());
+			assertEquals(font, gc.getFont());
+			assertEquals(background, gc.getBackground());
+			assertEquals(foreground, gc.getForeground());
+			assertEquals(alpha, gc.getAlpha());
+		} finally {
+			gc.dispose();
+		}
+	}
+
+	@Test
+	public void testFooterCachesCompleteDrawingAcrossClipsAndMovement() throws Exception {
+		UnifiedDiffFooterCodeMining footer = styledFooterFixture();
+		Image first = new Image(display, 600, 220);
+		Image second = new Image(display, 600, 220);
+		IPreferenceStore store = EditorsUI.getPreferenceStore();
+		boolean oldWhitespace = store.getBoolean(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS);
+		try {
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, true);
+			paintFooter(footer, first, 11, -20, new Rectangle(30, 5, 90, 70));
+			Object cache = footerRenderCache(footer);
+			assertNotNull(cache);
+			paintFooter(footer, second, 11, -20, new Rectangle(30, 5, 90, 70));
+			assertSame(cache, footerRenderCache(footer));
+			assertEquals(0, differentPixels(first, second), "cold and cached clipped pixels must match");
+			for (Point position : List.of(new Point(0, 0), new Point(17, 30), new Point(25, -40))) {
+				viewer.getTextWidget().setSize(550, 220);
+				paintFooter(footer, first, position.x, position.y, first.getBounds());
+				assertSame(cache, footerRenderCache(footer), "movement and width changes must reuse the cache");
+				UnifiedDiffFooterCodeMining fresh = new UnifiedDiffFooterCodeMining(document, provider,
+						footer.getUnifiedDiff(), footer.getTabWidth(), footer.getDeletionBackgroundColor(),
+						footer.getDetailedDiffColor(), null, viewer);
+				try {
+					paintFooter(fresh, second, position.x, position.y, second.getBounds());
+					assertEquals(0, differentPixels(first, second), "visible replay must match a fresh full draw at " + position);
+				} finally {
+					fresh.dispose();
+				}
+			}
+			paintFooter(footer, first, 11, 0, new Rectangle(30, 5, 90, 70));
+			ImageData data = first.getImageData();
+			assertColorInLogicalPixel(data, 100, 29, 10, new RGB(255, 255, 255), "left of clip stays clear");
+			assertColorInLogicalPixel(data, 100, 130, 10, new RGB(255, 255, 255), "right of clip stays clear");
+		} finally {
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, oldWhitespace);
+			first.dispose();
+			second.dispose();
+			footer.dispose();
+		}
+	}
+
+	@Test
+	public void testFooterCacheInvalidatesForLayoutAndPresentation() throws Exception {
+		UnifiedDiffFooterCodeMining footer = styledFooterFixture();
+		Image image = new Image(display, 600, 220);
+		StyledText text = viewer.getTextWidget();
+		Font originalFont = text.getFont();
+		FontData[] fontData = originalFont.getFontData();
+		fontData[0].setHeight(fontData[0].getHeight() + 3);
+		Font largerFont = new Font(display, fontData);
+		Color originalForeground = text.getForeground();
+		int originalSpacing = text.getLineSpacing();
+		IPreferenceStore store = EditorsUI.getPreferenceStore();
+		boolean oldWhitespace = store.getBoolean(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS);
+		int oldAlpha = store.getInt(AbstractTextEditor.PREFERENCE_WHITESPACE_CHARACTER_ALPHA_VALUE);
+		try {
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, false);
+			draw(footer, image);
+			Object cache = footerRenderCache(footer);
+			assertNotNull(cache);
+			for (Runnable change : List.<Runnable>of(
+					() -> text.setLineSpacing(originalSpacing + 3),
+					() -> text.setForeground(display.getSystemColor(SWT.COLOR_RED)),
+					() -> text.setFont(largerFont),
+					() -> text.setFont(originalFont),
+					() -> store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, true),
+					() -> store.setValue(AbstractTextEditor.PREFERENCE_WHITESPACE_CHARACTER_ALPHA_VALUE, oldAlpha == 100 ? 150 : 100))) {
+				change.run();
+				draw(footer, image);
+				Object updated = footerRenderCache(footer);
+				assertNotNull(updated);
+				assertNotSame(cache, updated);
+				cache = updated;
+				draw(footer, image);
+				assertSame(cache, footerRenderCache(footer));
+			}
+			viewer.changeTextPresentation(new TextPresentation(new org.eclipse.jface.text.Region(0, document.getLength()), 10), false);
+			assertNull(footerRenderCache(footer), "main viewer presentation must invalidate the cache");
+			draw(footer, image);
+			assertNotNull(footerRenderCache(footer));
+			assertNotSame(cache, footerRenderCache(footer));
+		} finally {
+			text.setFont(originalFont);
+			text.setForeground(originalForeground);
+			text.setLineSpacing(originalSpacing);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, oldWhitespace);
+			store.setValue(AbstractTextEditor.PREFERENCE_WHITESPACE_CHARACTER_ALPHA_VALUE, oldAlpha);
+			largerFont.dispose();
+			image.dispose();
+			footer.dispose();
+		}
+	}
+
+	@Test
+	public void testFooterFullAndClippedPaintUseTheSameRenderer() throws Exception {
+		switchToDocument(new Document("common\nold"));
+		assertTrue(open("common\npublic value\n" + "publicvalue\n".repeat(8)).isOK());
+		UnifiedDiffFooterCodeMining footer = footerMining();
+		viewer.getTextWidget().setSize(600, 220);
+		Image full = new Image(display, 600, 220);
+		Image clipped = new Image(display, 600, 220);
+		IPreferenceStore store = EditorsUI.getPreferenceStore();
+		List<String> keys = List.of(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS,
+				AbstractTextEditor.PREFERENCE_SHOW_ENCLOSED_SPACES,
+				AbstractTextEditor.PREFERENCE_SHOW_CARRIAGE_RETURN,
+				AbstractTextEditor.PREFERENCE_SHOW_LINE_FEED);
+		Map<String, Boolean> oldSettings = new LinkedHashMap<>();
+		for (String key : keys) {
+			oldSettings.put(key, store.getBoolean(key));
+		}
+		int oldAlpha = store.getInt(AbstractTextEditor.PREFERENCE_WHITESPACE_CHARACTER_ALPHA_VALUE);
+		try {
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, true);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_ENCLOSED_SPACES, true);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_CARRIAGE_RETURN, false);
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_LINE_FEED, false);
+			store.setValue(AbstractTextEditor.PREFERENCE_WHITESPACE_CHARACTER_ALPHA_VALUE, 128);
+			paintFooter(footer, full, 0, 0, full.getBounds());
+			Object cache = footerRenderCache(footer);
+			Rectangle clip = new Rectangle(0, miningRowHeight(footer, viewer.getTextWidget()) * 4, 600, 100);
+			paintFooter(footer, clipped, 0, 0, clip);
+			assertSame(cache, footerRenderCache(footer), "only the damage clip changes between paints");
+			assertEquals(0, differentPixels(full, clipped, clip.y, clip.y + clip.height),
+					"visible footer pixels must not depend on an offscreen whitespace renderer transition");
+		} finally {
+			oldSettings.forEach(store::setValue);
+			store.setValue(AbstractTextEditor.PREFERENCE_WHITESPACE_CHARACTER_ALPHA_VALUE, oldAlpha);
+			full.dispose();
+			clipped.dispose();
+			footer.dispose();
+		}
+	}
+
+	@Test
+	public void testFooterNormalizesIncomingGCAdvancedMode() throws Exception {
+		UnifiedDiffFooterCodeMining footer = styledFooterFixture();
+		Image image = new Image(display, 600, 220);
+		GC gc = new GC(image);
+		IPreferenceStore store = EditorsUI.getPreferenceStore();
+		boolean oldWhitespace = store.getBoolean(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS);
+		try {
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, false);
+			gc.setAdvanced(true);
+			assumeTrue(gc.getAdvanced(), "the platform must support advanced rendering");
+			gc.setAdvanced(false);
+			footer.draw(gc, viewer.getTextWidget(), null, 0, 0);
+			assertTrue(gc.getAdvanced(), "the first paint selects the renderer before measuring");
+			Object cache = footerRenderCache(footer);
+			assertNotNull(cache);
+			gc.setAdvanced(false);
+			footer.draw(gc, viewer.getTextWidget(), null, 0, 0);
+			assertTrue(gc.getAdvanced(), "the renderer is selected before measuring and replaying");
+			assertSame(cache, footerRenderCache(footer), "normalizing the input mode preserves cached metrics");
+			gc.setAdvanced(true);
+			footer.draw(gc, viewer.getTextWidget(), null, 0, 0);
+			assertSame(cache, footerRenderCache(footer), "an unchanged renderer reuses the cache");
+		} finally {
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, oldWhitespace);
+			gc.dispose();
+			image.dispose();
+			footer.dispose();
+		}
+	}
+
+	@Test
+	public void testFooterCachePreservesRegionClippingAndAlpha() throws Exception {
+		UnifiedDiffFooterCodeMining footer = styledFooterFixture();
+		Image first = new Image(display, 600, 220);
+		Image second = new Image(display, 600, 220);
+		org.eclipse.swt.graphics.Region clip = new org.eclipse.swt.graphics.Region(display);
+		org.eclipse.swt.graphics.Region restored = new org.eclipse.swt.graphics.Region(display);
+		clip.add(0, 0, 200, 150);
+		clip.subtract(45, 0, 30, 150);
+		IPreferenceStore store = EditorsUI.getPreferenceStore();
+		boolean oldWhitespace = store.getBoolean(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS);
+		try {
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, true);
+			for (Image image : List.of(first, second)) {
+				GC gc = new GC(image);
+				try {
+					gc.setBackground(display.getSystemColor(SWT.COLOR_WHITE));
+					gc.fillRectangle(image.getBounds());
+					gc.setAlpha(143);
+					gc.setClipping(clip);
+					footer.draw(gc, viewer.getTextWidget(), null, 0, 0);
+					assertEquals(143, gc.getAlpha());
+					gc.getClipping(restored);
+					assertEquals(clip.getBounds(), restored.getBounds());
+					assertFalse(restored.contains(60, 20));
+					assertTrue(restored.contains(20, 20));
+				} finally {
+					gc.dispose();
+				}
+			}
+			assertEquals(0, differentPixels(first, second), "cold and cached alpha rendering must match");
+			assertColorInLogicalPixel(second.getImageData(), 100, 60, 20, new RGB(255, 255, 255),
+					"whitespace must not paint inside a hole in the incoming clip");
+		} finally {
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, oldWhitespace);
+			clip.dispose();
+			restored.dispose();
+			first.dispose();
+			second.dispose();
+			footer.dispose();
+		}
+	}
+
+	@Test
+	public void testFooterCacheRebuildsAfterDerivedFontDisposal() throws Exception {
+		UnifiedDiffFooterCodeMining footer = styledFooterFixture();
+		Image image = new Image(display, 600, 220);
+		try {
+			draw(footer, image);
+			Object cache = footerRenderCache(footer);
+			assertNotNull(cache);
+			var field = UnifiedDiffFooterCodeMining.class.getDeclaredField("styledFonts");
+			field.setAccessible(true);
+			Map<?, ?> fonts = (Map<?, ?>) field.get(footer);
+			assertFalse(fonts.isEmpty());
+			for (Object styles : fonts.values()) {
+				for (Object font : ((Map<?, ?>) styles).values()) {
+					((Font) font).dispose();
+				}
+			}
+			draw(footer, image);
+			assertNotNull(footerRenderCache(footer));
+			assertNotSame(cache, footerRenderCache(footer));
+		} finally {
+			image.dispose();
+			footer.dispose();
+		}
+	}
+
+	@Test
+	public void testFooterRetriesDisposedSyntaxColorsAndKeepsPlainFallbackVisible() throws Exception {
+		UnifiedDiffFooterCodeMining original = styledFooterFixture();
+		Color invalidColor = new Color(display, 10, 20, 30);
+		Color firstValidColor = new Color(display, 30, 60, 90);
+		Color secondValidColor = new Color(display, 90, 60, 30);
+		Color background = new Color(display, 255, 255, 255);
+		Color[] syntaxColor = { invalidColor };
+		invalidColor.dispose();
+		AtomicInteger computations = new AtomicInteger();
+		ProjectionViewer paintingViewer = new ProjectionViewer(shell, null, null, false, SWT.V_SCROLL) {
+			@Override
+			public List<StyleRange> computeStyleRanges(IDocument syntaxDocument, IRegion region) {
+				computations.incrementAndGet();
+				StyleRange range = new StyleRange();
+				range.start = region.getOffset();
+				range.length = region.getLength();
+				range.foreground = syntaxColor[0];
+				return new ArrayList<>(List.of(range));
+			}
+		};
+		paintingViewer.setDocument(document);
+		paintingViewer.getTextWidget().setSize(600, 220);
+		UnifiedDiffFooterCodeMining painting = new UnifiedDiffFooterCodeMining(document, provider,
+				original.getUnifiedDiff(), 4, background, background, null, paintingViewer);
+		Image image = new Image(display, 600, 220);
+		Image blank = new Image(display, 600, 220);
+		GC gc = new GC(image);
+		GC blankGC = new GC(blank);
+		try {
+			gc.setBackground(background);
+			gc.fillRectangle(image.getBounds());
+			blankGC.setBackground(background);
+			blankGC.fillRectangle(blank.getBounds());
+			painting.draw(gc, paintingViewer.getTextWidget(), null, 0, 0);
+			assertEquals(1, computations.get());
+			assertNull(footerRenderCache(painting));
+			assertNull(footerField(painting, "styleRanges"));
+			assertThat(differentPixels(blank, image)).as("invalid syntax colors must not erase the footer text")
+					.isGreaterThan(0);
+			syntaxColor[0] = firstValidColor;
+			painting.draw(gc, paintingViewer.getTextWidget(), null, 0, 0);
+			assertEquals(2, computations.get());
+			Object cache = footerRenderCache(painting);
+			assertNotNull(cache);
+			firstValidColor.dispose();
+			syntaxColor[0] = secondValidColor;
+			painting.draw(gc, paintingViewer.getTextWidget(), null, 0, 0);
+			assertEquals(3, computations.get());
+			assertNotNull(footerRenderCache(painting));
+			assertNotSame(cache, footerRenderCache(painting));
+		} finally {
+			gc.dispose();
+			blankGC.dispose();
+			image.dispose();
+			blank.dispose();
+			painting.dispose();
+			original.dispose();
+			paintingViewer.getControl().dispose();
+			invalidColor.dispose();
+			firstValidColor.dispose();
+			secondValidColor.dispose();
+			background.dispose();
+		}
+	}
+
+	@Test
+	public void testFooterDoesNotPublishCacheDuringReentrantPresentationChange() throws Exception {
+		UnifiedDiffFooterCodeMining original = styledFooterFixture();
+		AtomicInteger computations = new AtomicInteger();
+		ProjectionViewer paintingViewer = new ProjectionViewer(shell, null, null, false, SWT.V_SCROLL) {
+			@Override
+			public List<StyleRange> computeStyleRanges(IDocument syntaxDocument, IRegion region) {
+				if (computations.incrementAndGet() == 1) {
+					changeTextPresentation(new TextPresentation(new org.eclipse.jface.text.Region(0, document.getLength()), 10), false);
+				}
+				return new ArrayList<>(List.of(new StyleRange(region.getOffset(), region.getLength(),
+						display.getSystemColor(SWT.COLOR_DARK_BLUE), null)));
+			}
+		};
+		paintingViewer.setDocument(document);
+		paintingViewer.getTextWidget().setSize(600, 220);
+		UnifiedDiffFooterCodeMining painting = new UnifiedDiffFooterCodeMining(document, provider,
+				original.getUnifiedDiff(), 4, original.getDeletionBackgroundColor(), original.getDetailedDiffColor(),
+				null, paintingViewer);
+		Image image = new Image(display, 600, 220);
+		Image blank = new Image(display, 600, 220);
+		GC gc = new GC(image);
+		GC blankGC = new GC(blank);
+		try {
+			gc.setAdvanced(true);
+			blankGC.setBackground(original.getDeletionBackgroundColor());
+			blankGC.fillRectangle(blank.getBounds());
+			Point fallbackExtent = painting.draw(gc, paintingViewer.getTextWidget(), null, 0, 0);
+			assertNull(footerRenderCache(painting));
+			assertNull(footerField(painting, "styleRanges"));
+			assertThat(differentPixels(blank, image, 0, fallbackExtent.y))
+					.as("the invalidated first paint must retain visible footer text").isGreaterThan(0);
+			Point styledExtent = painting.draw(gc, paintingViewer.getTextWidget(), null, 0, 0);
+			assertEquals(fallbackExtent.y, styledExtent.y, "both paints retain uniform row height");
+			assertEquals(new Rectangle(0, 0, styledExtent.x, styledExtent.y), painting.getLastRectangle(),
+					"the stable styled paint updates the overlay bounds");
+			assertEquals(styledExtent, painting.draw(gc, paintingViewer.getTextWidget(), null, 0, 0),
+					"stable cache replay retains the styled extent");
+			assertEquals(2, computations.get());
+			assertNotNull(footerRenderCache(painting));
+		} finally {
+			gc.dispose();
+			blankGC.dispose();
+			image.dispose();
+			blank.dispose();
+			painting.dispose();
+			original.dispose();
+			paintingViewer.getControl().dispose();
+		}
+	}
+
+	@Test
+	public void testFooterSkipsDisposedBandColors() throws Exception {
+		UnifiedDiffFooterCodeMining original = styledFooterFixture();
+		Image image = new Image(display, 600, 220);
+		try {
+			for (int disposedColor = 0; disposedColor < 3; disposedColor++) {
+				Color deletion = new Color(display, 220, 220, 220);
+				Color detailed = new Color(display, 180, 180, 180);
+				Color border = new Color(display, 100, 100, 100);
+				UnifiedDiffFooterCodeMining painting = new UnifiedDiffFooterCodeMining(document, provider,
+						original.getUnifiedDiff(), 4, deletion, detailed, border, viewer);
+				try {
+					draw(painting, image);
+					assertNotNull(footerRenderCache(painting));
+					List.of(deletion, detailed, border).get(disposedColor).dispose();
+					GC gc = new GC(image);
+					try {
+						assertEquals(new Point(0, 0), painting.draw(gc, viewer.getTextWidget(), null, 0, 0));
+					} finally {
+						gc.dispose();
+					}
+					assertNull(footerRenderCache(painting));
+					assertNull(painting.getLastRectangle());
+				} finally {
+					painting.dispose();
+					deletion.dispose();
+					detailed.dispose();
+					border.dispose();
+				}
+			}
+		} finally {
+			image.dispose();
+			original.dispose();
+		}
+	}
+
+	@Test
+	public void testPlainFooterRemainsUncached() throws Exception {
+		UnifiedDiffFooterCodeMining original = styledFooterFixture();
+		ProjectionViewer plainViewer = new ProjectionViewer(shell, null, null, false, SWT.V_SCROLL) {
+			@Override
+			public List<StyleRange> computeStyleRanges(IDocument syntaxDocument, IRegion region) {
+				return new ArrayList<>();
+			}
+		};
+		plainViewer.setDocument(document);
+		plainViewer.getTextWidget().setSize(600, 220);
+		UnifiedDiffFooterCodeMining painting = new UnifiedDiffFooterCodeMining(document, provider,
+				original.getUnifiedDiff(), 4, original.getDeletionBackgroundColor(), original.getDetailedDiffColor(),
+				null, plainViewer);
+		Image image = new Image(display, 600, 220);
+		GC gc = new GC(image);
+		try {
+			Point extent = painting.draw(gc, plainViewer.getTextWidget(), null, 0, 0);
+			assertTrue(extent.y > plainViewer.getTextWidget().getLineHeight());
+			assertEquals(extent, painting.draw(gc, plainViewer.getTextWidget(), null, 0, 0));
+			assertNull(footerRenderCache(painting));
+		} finally {
+			gc.dispose();
+			image.dispose();
+			painting.dispose();
+			original.dispose();
+			plainViewer.getControl().dispose();
+		}
+	}
+
+	@Test
+	public void testLargeFooterReusesCacheAcrossPaints() throws Exception {
+		switchToDocument(new Document("line 0\noriginal"));
+		String source = "public public\t value = public changed;  \r\n".repeat(210).substring(0, 8063);
+		assertTrue(open("line 0\n" + source, MODE).isOK());
+		UnifiedDiffFooterCodeMining footer = footerMining();
+		Image image = new Image(display, 600, 400);
+		GC gc = new GC(image);
+		IPreferenceStore store = EditorsUI.getPreferenceStore();
+		boolean oldWhitespace = store.getBoolean(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS);
+		try {
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, true);
+			gc.setAdvanced(true);
+			Point extent = footer.draw(gc, viewer.getTextWidget(), null, 0, -200);
+			Object cache = footerRenderCache(footer);
+			assertNotNull(cache);
+			for (int paint = 0; paint < 20; paint++) {
+				assertEquals(extent, footer.draw(gc, viewer.getTextWidget(), null, 0, -200 - paint * 10));
+				assertSame(cache, footerRenderCache(footer));
+			}
+		} finally {
+			store.setValue(AbstractTextEditor.PREFERENCE_SHOW_WHITESPACE_CHARACTERS, oldWhitespace);
+			gc.dispose();
+			image.dispose();
+			footer.dispose();
 		}
 	}
 
