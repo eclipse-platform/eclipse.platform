@@ -25,15 +25,19 @@ import org.eclipse.core.runtime.ILog;
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.equinox.http.jetty.JettyConfigurator;
 import org.eclipse.equinox.http.jetty.JettyConstants;
+import org.eclipse.equinox.http.registry.HttpContextExtensionService;
 import org.eclipse.help.internal.base.BaseHelpSystem;
 import org.eclipse.help.internal.base.HelpBasePlugin;
 import org.eclipse.help.server.HelpServer;
+import org.osgi.annotation.bundle.Referenced;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.BundleException;
 import org.osgi.framework.InvalidSyntaxException;
 import org.osgi.framework.ServiceReference;
 
 
+// The HTTP registry is looked up by bundle name in checkBundle().
+@Referenced(HttpContextExtensionService.class)
 public class JettyHelpServer extends HelpServer {
 
 	private abstract static class WorkerThread extends Thread {
