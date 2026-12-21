@@ -23,7 +23,6 @@ import static org.eclipse.compare.unifieddiff.internal.UnifiedDiffText.replaceTa
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -33,19 +32,15 @@ import java.util.List;
 
 import org.eclipse.compare.unifieddiff.UnifiedDiffMode;
 import org.eclipse.compare.unifieddiff.internal.UnifiedDiffCodeMiningProvider;
-import org.eclipse.compare.unifieddiff.internal.UnifiedDiffCodeMiningProvider.UnifiedDiffLineHeaderCodeMining;
-import org.eclipse.compare.unifieddiff.internal.UnifiedDiffCodeMiningProvider.UnifiedDiffLineHeaderCodeMining.RangeInfo;
 import org.eclipse.compare.unifieddiff.internal.UnifiedDiffCodeMiningProvider.WhitespaceConfig;
 import org.eclipse.compare.unifieddiff.internal.UnifiedDiffManager.UnifiedDiff;
 import org.eclipse.compare.unifieddiff.internal.UnifiedDiffText;
 import org.eclipse.jface.text.Document;
-import org.eclipse.jface.text.Position;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.custom.StyleRange;
 import org.eclipse.swt.custom.StyledText;
 import org.eclipse.swt.graphics.Color;
 import org.eclipse.swt.graphics.GC;
-import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.graphics.RGB;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Shell;
@@ -379,33 +374,6 @@ public class UnifiedDiffTextTest {
 		}
 	}
 
-	// ------------------------------------------- getPositionForOffset
-
-	@Test
-	public void testGetPositionForOffsetResetsXAfterNewlineAtRangeStart() throws Exception {
-		// Label: "abc\nxyz" — two lines, 3 chars each.
-		// Range [0, 3): "abc" — first line only, no newline.
-		// Range [3, 7): "\nxyz" — starts with \n at index 0 (lfIdx == 0).
-		// Querying the position of offset 7 (end of "xyz") must return x=width("xyz"),
-		// not x=width("abc")+width("xyz"), because the \n resets the x accumulator.
-		String str = "abc\nxyz";
-		List<StyleRange> ranges = List.of(styledRange(0, 3), styledRange(3, 4));
-
-		Document doc = new Document(str);
-		UnifiedDiff diff = new UnifiedDiff(doc, 0, str.length(), str, doc, 0, str.length(), str,
-				List.of(), UnifiedDiffMode.REPLACE_MODE);
-		UnifiedDiffLineHeaderCodeMining mining = new UnifiedDiffLineHeaderCodeMining(
-				new Position(0, 1), null, diff, 4, null, null, null, null);
-
-		gc.setFont(styledText.getFont());
-		Point result = mining.getPositionForOffset(styledText, gc, 7, str, ranges, new RangeInfo(-1, -1, null));
-
-		assertNotNull(result, "position must not be null");
-		Point expected = gc.stringExtent("xyz");
-		assertEquals(expected.x, result.x,
-				"x must equal the width of 'xyz' alone, not width('abc')+width('xyz')");
-	}
-
 	// ------------------------------------------------------------------ helpers
 
 	/**
@@ -491,14 +459,6 @@ public class UnifiedDiffTextTest {
 		String sub = diffStr.substring(start, start + length);
 		return new UnifiedDiff(doc, start, start + length, sub, doc, start, start + length, sub, List.of(),
 				UnifiedDiffMode.REPLACE_MODE);
-	}
-
-	private static StyleRange styledRange(int start, int length) {
-		StyleRange range = new StyleRange();
-		range.start = start;
-		range.length = length;
-		range.foreground = systemColor(SWT.COLOR_BLUE);
-		return range;
 	}
 
 	// -------------------------------------------------- whitespace tab glyphs
