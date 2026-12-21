@@ -28,6 +28,9 @@ import org.eclipse.help.internal.server.WebappManager;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.osgi.framework.FrameworkUtil;
+import org.osgi.framework.namespace.BundleNamespace;
+import org.osgi.framework.wiring.BundleWiring;
 
 /**
  * Test to see if the help server binds to host 127.0.0.1 in Workbench mode
@@ -60,6 +63,14 @@ public class HelpServerBinding {
 			result += ipAddr[i];
 		}
 		return result;
+	}
+
+	@Test
+	public void testHttpRegistryDependency() {
+		BundleWiring wiring = FrameworkUtil.getBundle(WebappManager.class).adapt(BundleWiring.class);
+		assertTrue(wiring.getRequiredWires(BundleNamespace.BUNDLE_NAMESPACE).stream()
+				.anyMatch(wire -> "org.eclipse.equinox.http.registry".equals(wire.getProvider().getSymbolicName())),
+				"Help base must include the HTTP registry when resolving the Jetty server dependencies");
 	}
 
 	@Test
