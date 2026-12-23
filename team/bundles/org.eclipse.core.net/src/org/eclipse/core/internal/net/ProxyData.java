@@ -134,7 +134,7 @@ public class ProxyData implements IProxyData {
 		builder.append(" user: "); //$NON-NLS-1$
 		builder.append(user);
 		builder.append(" password: "); //$NON-NLS-1$
-		builder.append(password);
+		builder.append(password == null ? null : "***"); //$NON-NLS-1$
 		builder.append(" reqAuth: "); //$NON-NLS-1$
 		builder.append(requiresAuthentication);
 		builder.append(" source: "); //$NON-NLS-1$

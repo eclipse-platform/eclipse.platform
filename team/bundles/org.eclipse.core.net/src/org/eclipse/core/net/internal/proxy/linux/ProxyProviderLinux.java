@@ -22,6 +22,7 @@ import java.lang.foreign.SymbolLookup;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -168,7 +169,8 @@ public class ProxyProviderLinux extends AbstractProxyProvider {
 			envName = protocol + "_proxy"; //$NON-NLS-1$
 			String proxyEnv = getEnv(envName);
 			if (Policy.DEBUG_SYSTEM_PROVIDERS) {
-				Policy.debug("Got proxyEnv: " + proxyEnv); //$NON-NLS-1$
+				// the value may contain credentials
+				Policy.debug(envName + (proxyEnv != null ? " is set" : " is not set")); //$NON-NLS-1$ //$NON-NLS-2$
 			}
 
 			if (proxyEnv != null) {
@@ -178,10 +180,10 @@ public class ProxyProviderLinux extends AbstractProxyProvider {
 				}
 				URI uri = new URI(proxyEnv);
 				pd = new ProxyData(protocol);
-				pd.setHost(Objects.requireNonNull(uri.getHost(), "no host in " + proxyEnv)); //$NON-NLS-1$
+				pd.setHost(Objects.requireNonNull(uri.getHost(), "no host in " + envName)); //$NON-NLS-1$
 				int port = uri.getPort();
 				if (port == -1) {
-					throw new IllegalStateException("no port in " + proxyEnv); //$NON-NLS-1$
+					throw new IllegalStateException("no port in " + envName); //$NON-NLS-1$
 				}
 				pd.setPort(port);
 				String userInfo = uri.getUserInfo();
@@ -204,6 +206,10 @@ public class ProxyProviderLinux extends AbstractProxyProvider {
 				}
 				return pd;
 			}
+		} catch (URISyntaxException e) {
+			// the exception contains the value, which may contain credentials
+			Activator.logError("Problem during accessing system variable: " + envName + ": " + e.getReason() //$NON-NLS-1$ //$NON-NLS-2$
+					+ " at index " + e.getIndex(), null); //$NON-NLS-1$
 		} catch (Exception e) {
 			Activator.logError(
 					"Problem during accessing system variable: " + envName, e); //$NON-NLS-1$
