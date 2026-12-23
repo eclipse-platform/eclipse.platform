@@ -13,6 +13,8 @@
  *******************************************************************************/
 package org.eclipse.compare.tests;
 
+import static org.eclipse.compare.tests.DisplayUtils.processQueuedEvents;
+import static org.eclipse.compare.tests.DisplayUtils.pumpUntil;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -70,7 +72,7 @@ public class CompareEditorInitializationTest {
 		if (page != null) {
 			page.closeAllEditors(false);
 		}
-		DisplayUtils.processQueuedEvents();
+		processQueuedEvents();
 	}
 
 	/**
@@ -81,15 +83,15 @@ public class CompareEditorInitializationTest {
 	void testContentsCreatedOnlyAfterJobFinished() {
 		HeldInput input = newHeldInput();
 		CompareUI.openCompareEditor(input);
-		DisplayUtils.pumpUntil(() -> input.prepared, "the compare result was not set", TIMEOUT_MILLIS); //$NON-NLS-1$
+		pumpUntil(() -> input.prepared, "the compare result was not set", TIMEOUT_MILLIS); //$NON-NLS-1$
 
 		// past the 1s timer in CompareEditor.setPageLater()
 		long end = System.currentTimeMillis() + 2_000;
-		DisplayUtils.pumpUntil(() -> System.currentTimeMillis() >= end, "the event loop did not run", TIMEOUT_MILLIS); //$NON-NLS-1$
+		pumpUntil(() -> System.currentTimeMillis() >= end, "the event loop did not run", TIMEOUT_MILLIS); //$NON-NLS-1$
 		assertEquals(0, input.created, "contents must not be created while the job is running"); //$NON-NLS-1$
 
 		input.release.countDown();
-		DisplayUtils.pumpUntil(() -> !isJobRunning(input), "the job did not finish", TIMEOUT_MILLIS); //$NON-NLS-1$
+		pumpUntil(() -> !isJobRunning(input), "the job did not finish", TIMEOUT_MILLIS); //$NON-NLS-1$
 		assertEquals(1, input.created, "the contents of an input must be created once"); //$NON-NLS-1$
 	}
 
@@ -101,19 +103,19 @@ public class CompareEditorInitializationTest {
 	void testStaleJobIgnoredAfterInputSwitch() {
 		HeldInput first = newHeldInput();
 		CompareUI.openCompareEditor(first);
-		DisplayUtils.pumpUntil(() -> first.prepared, "the first compare result was not set", TIMEOUT_MILLIS); //$NON-NLS-1$
+		pumpUntil(() -> first.prepared, "the first compare result was not set", TIMEOUT_MILLIS); //$NON-NLS-1$
 
 		IReusableEditor editor = assertInstanceOf(IReusableEditor.class, activePage().findEditor(first));
 		HeldInput second = newHeldInput();
 		editor.setInput(second); // cancels the job of the first input
-		DisplayUtils.pumpUntil(() -> second.prepared, "the second compare result was not set", TIMEOUT_MILLIS); //$NON-NLS-1$
+		pumpUntil(() -> second.prepared, "the second compare result was not set", TIMEOUT_MILLIS); //$NON-NLS-1$
 
 		first.release.countDown();
-		DisplayUtils.pumpUntil(() -> !isJobRunning(first), "the first job did not finish", TIMEOUT_MILLIS); //$NON-NLS-1$
+		pumpUntil(() -> !isJobRunning(first), "the first job did not finish", TIMEOUT_MILLIS); //$NON-NLS-1$
 		assertNotNull(activePage().findEditor(second), "the job of the previous input must not close the editor"); //$NON-NLS-1$
 
 		second.release.countDown();
-		DisplayUtils.pumpUntil(() -> !isJobRunning(second), "the second job did not finish", TIMEOUT_MILLIS); //$NON-NLS-1$
+		pumpUntil(() -> !isJobRunning(second), "the second job did not finish", TIMEOUT_MILLIS); //$NON-NLS-1$
 		assertEquals(0, first.created, "contents of the previous input must not be created"); //$NON-NLS-1$
 		assertEquals(1, second.created, "the contents of the new input must be created once"); //$NON-NLS-1$
 	}

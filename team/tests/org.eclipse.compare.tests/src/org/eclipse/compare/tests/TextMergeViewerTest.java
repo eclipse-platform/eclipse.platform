@@ -15,6 +15,8 @@
 package org.eclipse.compare.tests;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.eclipse.compare.tests.DisplayUtils.processQueuedEvents;
+import static org.eclipse.compare.tests.DisplayUtils.pumpUntil;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -486,7 +488,7 @@ public class TextMergeViewerTest  {
 	}
 
 	private static void waitForChanges(IMergeViewerTestAdapter ta) {
-		DisplayUtils.pumpUntil(() -> ta.getChangesCount() > 0, "no differences", 30_000);
+		pumpUntil(() -> ta.getChangesCount() > 0, "no differences", 30_000);
 	}
 
 	@Test
@@ -693,7 +695,7 @@ public class TextMergeViewerTest  {
 		fCompareViewerPane.setContent(viewer.getControl());
 		ToolBarManager toolbarManager = CompareViewerPane.getToolBarManager(fCompareViewerPane);
 
-		DisplayUtils.processQueuedEvents();
+		processQueuedEvents();
 
 			IContributionItem contributionItem = toolbarManager.find("DiffCount");
 				assertNotNull(contributionItem);
