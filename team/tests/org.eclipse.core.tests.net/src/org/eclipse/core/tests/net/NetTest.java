@@ -66,6 +66,15 @@ public class NetTest {
 		getProxyManager().setProxyData(data);
 	}
 
+	@Test
+	public void testProxyDataToStringHidesPassword() {
+		ProxyData data = new ProxyData(IProxyData.HTTP_PROXY_TYPE, "www.eclipse.org", 1024, true, null);
+		assertThat(data.toString()).contains("password: null");
+		data.setUserid("me");
+		data.setPassword("passw0rd");
+		assertThat(data.toString()).contains("user: me", "password: ***").doesNotContain("passw0rd");
+	}
+
 	private IProxyService getProxyManager() {
 		return Activator.getProxyService();
 	}
