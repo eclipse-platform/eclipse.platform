@@ -16,5 +16,3 @@ Export-Package: org.eclipse.core.internal.net;x-friends:="org.eclipse.ui.net",
  org.eclipse.core.net.proxy
 Bundle-RequiredExecutionEnvironment: JavaSE-25
 Automatic-Module-Name: org.eclipse.core.net
-Import-Package: com.sun.jna;version="[5.14.0,6.0.0)",
- com.sun.jna.ptr;version="[5.14.0,6.0.0)"
