@@ -13,6 +13,8 @@
  *******************************************************************************/
 package org.eclipse.compare.tests.performance;
 
+import static org.eclipse.compare.tests.DisplayUtils.processQueuedEvents;
+import static org.eclipse.compare.tests.DisplayUtils.pumpUntil;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -43,7 +45,6 @@ import org.eclipse.compare.internal.IMergeViewerTestAdapter;
 import org.eclipse.compare.internal.merge.DocumentMerger;
 import org.eclipse.compare.internal.merge.DocumentMerger.IDocumentMergerInput;
 import org.eclipse.compare.structuremergeviewer.DiffNode;
-import org.eclipse.compare.tests.DisplayUtils;
 import org.eclipse.compare.tests.ReflectionUtils;
 import org.eclipse.compare.unifieddiff.UnifiedDiff;
 import org.eclipse.compare.unifieddiff.UnifiedDiffMode;
@@ -157,7 +158,7 @@ public class CompareOpenPerformanceTest {
 		long start = System.nanoTime();
 		long[] textReadyAt = { -1 };
 		CompareUI.openCompareEditor(input);
-		DisplayUtils.pumpUntil(() -> {
+		pumpUntil(() -> {
 			CompareViewerSwitchingPane pane = contentPane(input);
 			Viewer viewer = pane == null ? null : pane.getViewer();
 			if (viewer != null && textReadyAt[0] < 0) {
@@ -181,20 +182,20 @@ public class CompareOpenPerformanceTest {
 		IWorkbenchPage page = activePage();
 		long start = System.nanoTime();
 		ITextEditor editor = (ITextEditor) IDE.openEditor(page, file);
-		DisplayUtils.pumpUntil(() -> editor.getAdapter(ITextViewer.class) != null,
+		pumpUntil(() -> editor.getAdapter(ITextViewer.class) != null,
 				"text editor did not open", TIMEOUT_MILLIS); //$NON-NLS-1$
 		long textReadyAt = System.nanoTime();
 
 		IAnnotationModel model = editor.getDocumentProvider().getAnnotationModel(editor.getEditorInput());
 		assertNotNull(model, "annotation model must not be null"); //$NON-NLS-1$
 		UnifiedDiff.create(editor, content[1], UnifiedDiffMode.REVERT_MODE).open();
-		DisplayUtils.pumpUntil(() -> hasUnifiedDiffAnnotation(model), "unified diff annotations did not appear", //$NON-NLS-1$
+		pumpUntil(() -> hasUnifiedDiffAnnotation(model), "unified diff annotations did not appear", //$NON-NLS-1$
 				TIMEOUT_MILLIS);
 		long diffReadyAt = System.nanoTime();
 
 		record(scenario, info, millis(start, textReadyAt), millis(start, diffReadyAt));
 		page.closeAllEditors(false);
-		DisplayUtils.processQueuedEvents();
+		processQueuedEvents();
 	}
 
 	private void measureDocumentMerger(Scenario scenario, RepetitionInfo info) throws Exception {
@@ -472,7 +473,7 @@ public class CompareOpenPerformanceTest {
 		if (page != null) {
 			page.closeAllEditors(false);
 		}
-		DisplayUtils.processQueuedEvents();
+		processQueuedEvents();
 	}
 
 	private static IWorkbenchPage activePage() {

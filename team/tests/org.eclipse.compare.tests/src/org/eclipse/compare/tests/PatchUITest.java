@@ -14,6 +14,7 @@
 package org.eclipse.compare.tests;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.eclipse.compare.tests.DisplayUtils.processQueuedEvents;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -93,7 +94,7 @@ public class PatchUITest {
 
 		ReflectionUtils.callMethod(wizardDialog, "nextPressed");
 
-		DisplayUtils.processQueuedEvents();
+		processQueuedEvents();
 		assertTrue(wizard.canFinish());
 		wizard.performFinish();
 		wizardDialog.close();
@@ -119,7 +120,7 @@ public class PatchUITest {
 		TreeViewer tree = getTreeViewer(patchWizardPage, "fTreeViewer");
 		treeSelect(tree, TEST_PROJECT + "/patch_addition.txt");
 
-		DisplayUtils.processQueuedEvents();
+		processQueuedEvents();
 		assertTrue(patchWizardPage.canFlipToNextPage());
 		ReflectionUtils.callMethod(wizardDialog, "nextPressed");
 
@@ -155,7 +156,7 @@ public class PatchUITest {
 
 		ReflectionUtils.callMethod(wizardDialog, "nextPressed");
 
-		DisplayUtils.processQueuedEvents();
+		processQueuedEvents();
 		assertTrue(wizard.canFinish());
 		wizard.performFinish();
 		wizardDialog.close();

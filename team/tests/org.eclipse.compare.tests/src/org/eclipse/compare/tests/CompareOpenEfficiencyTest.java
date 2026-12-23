@@ -13,6 +13,8 @@
  *******************************************************************************/
 package org.eclipse.compare.tests;
 
+import static org.eclipse.compare.tests.DisplayUtils.processQueuedEvents;
+import static org.eclipse.compare.tests.DisplayUtils.pumpUntil;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -206,7 +208,7 @@ public class CompareOpenEfficiencyTest {
 		if (page != null) {
 			page.closeAllEditors(false);
 		}
-		DisplayUtils.processQueuedEvents();
+		processQueuedEvents();
 	}
 
 	@Test
@@ -219,7 +221,7 @@ public class CompareOpenEfficiencyTest {
 		CountingCompareEditorInput input = new CountingCompareEditorInput(true, leftElement, rightElement);
 
 		CompareUI.openCompareEditor(input);
-		DisplayUtils.pumpUntil(() -> {
+		pumpUntil(() -> {
 			IMergeViewerTestAdapter adapter = mergeViewerAdapter(input);
 			return adapter != null && adapter.getChangesCount() > 0;
 		}, "merge viewer did not report a diff", TIMEOUT_MILLIS); //$NON-NLS-1$
@@ -248,7 +250,7 @@ public class CompareOpenEfficiencyTest {
 		CountingCompareEditorInput input = new CountingCompareEditorInput(true, leftElement, rightElement);
 
 		CompareUI.openCompareEditor(input);
-		DisplayUtils.pumpUntil(() -> input.getCompareResult() != null && contentPane(input) != null,
+		pumpUntil(() -> input.getCompareResult() != null && contentPane(input) != null,
 				"compare editor did not finish opening", TIMEOUT_MILLIS); //$NON-NLS-1$
 
 		assertBytesWithinBound("left", leftElement.bytes()); //$NON-NLS-1$
@@ -309,7 +311,7 @@ public class CompareOpenEfficiencyTest {
 				new CountingElement("left.txt", "alpha\nbravo\ncharlie\n"), //$NON-NLS-1$ //$NON-NLS-2$
 				new CountingElement("right.txt", "alpha\nBRAVO\ncharlie\n")); //$NON-NLS-1$ //$NON-NLS-2$
 		CompareUI.openCompareEditor(input);
-		DisplayUtils.pumpUntil(() -> input.getCompareResult() != null && contentPane(input) != null,
+		pumpUntil(() -> input.getCompareResult() != null && contentPane(input) != null,
 				"compare editor did not finish opening", TIMEOUT_MILLIS); //$NON-NLS-1$
 		return input;
 	}
