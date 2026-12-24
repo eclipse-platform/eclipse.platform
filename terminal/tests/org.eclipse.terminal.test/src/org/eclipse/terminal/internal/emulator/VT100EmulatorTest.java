@@ -1269,4 +1269,25 @@ public class VT100EmulatorTest {
 		run("\033[10;12r\033[?6h\033[" + max + ";1H\033[6n");
 		assertEquals("\033[3;1R", control.takeOutput());
 	}
+
+	@Test
+	public void testMouseModes() {
+		// how ncurses turns the mouse on: both modes in one sequence
+		run("\u001b[?1006;1000h");
+		assertAll(() -> assertEquals(1000, control.getMouseMode()), () -> assertTrue(control.isSgrMouseEncoding()));
+		run("\u001b[?1002h");
+		assertEquals(1002, control.getMouseMode());
+		run("\u001b[?1000;1006l");
+		assertAll(() -> assertEquals(0, control.getMouseMode()), () -> assertFalse(control.isSgrMouseEncoding()));
+	}
+
+	@Test
+	public void testResetStateEndsMouseModes() {
+		run("\u001b[?1002;1006h");
+		assertAll(() -> assertEquals(1002, control.getMouseMode()), () -> assertTrue(control.isSgrMouseEncoding()));
+		// a program cut off while listening to the mouse must not leave the next
+		// connection with it
+		emulator.resetState();
+		assertAll(() -> assertEquals(0, control.getMouseMode()), () -> assertFalse(control.isSgrMouseEncoding()));
+	}
 }
