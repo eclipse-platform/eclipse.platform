@@ -12,6 +12,7 @@ package org.eclipse.terminal.internal.textcanvas;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import org.eclipse.swt.graphics.Point;
+import org.eclipse.swt.widgets.Display;
 import org.eclipse.terminal.internal.model.TerminalTextData;
 import org.eclipse.terminal.model.ITerminalTextDataSnapshot;
 import org.junit.jupiter.api.Test;
@@ -200,4 +201,92 @@ public class TextCanvasModelTest {
 		model.expandHoverSelectionAt(0, 0);
 		assertEquals("\u4e2d\u0301", model.getHoverSelectionText());
 	}
-}
+
+	@Test
+	public void testSynchronizedOutputHoldsTheViewBackForAWhile() throws InterruptedException {
+		Display display = Display.getCurrent() != null ? null : new Display();
+		try {
+			TerminalTextData data = new TerminalTextData();
+			data.setDimensions(3, 4);
+			data.setChars(0, 0, "a".toCharArray(), null);
+			data.setChars(1, 0, "b".toCharArray(), null);
+			data.setChars(2, 0, "c".toCharArray(), null);
+			ITerminalTextDataSnapshot snapshot = data.makeSnapshot();
+			snapshot.updateSnapshot(true);
+			PollingTextCanvasModel model = new PollingTextCanvasModel(snapshot);
+			model.stopPolling();
+			model.setVisibleRectangle(0, 0, 3, 4);
+			model.setSynchronizedOutput(true);
+			data.setChars(1, 0, "x".toCharArray(), null);
+			model.update();
+			assertEquals('b', model.getTerminalText().getChar(1, 0));
+			// a scroll waits like a poll, and the lines already shown stay where they are
+			model.setVisibleRectangle(1, 0, 2, 4);
+			assertEquals(0, snapshot.getInterestWindowStartLine());
+			assertEquals('b', model.getTerminalText().getChar(1, 0));
+			assertEquals('c', model.getTerminalText().getChar(2, 0));
+			// a new screen begun meanwhile does not hold the view back longer
+			Thread.sleep(150);
+			model.setSynchronizedOutput(false);
+			model.setSynchronizedOutput(true);
+			Thread.sleep(100);
+			model.update();
+			assertEquals(1, snapshot.getInterestWindowStartLine());
+			data.setChars(2, 0, "y".toCharArray(), null);
+			model.setSynchronizedOutput(false);
+			model.update();
+			assertEquals('y', model.getTerminalText().getChar(2, 0));
+			// a program that begins a screen and never ends it holds the view back once: the
+			// mode ends with the grace, and the screens after it show at once
+			model.setSynchronizedOutput(true);
+			data.setChars(2, 0, "p".toCharArray(), null);
+			model.update();
+			assertEquals('y', model.getTerminalText().getChar(2, 0));
+			Thread.sleep(250);
+			model.update();
+			assertEquals('p', model.getTerminalText().getChar(2, 0));
+			data.setChars(2, 0, "q".toCharArray(), null);
+			model.update();
+			assertEquals('q', model.getTerminalText().getChar(2, 0));
+		} finally {
+			if (display != null) {
+				display.dispose();
+			}
+		}
+	}
+	@Test
+	public void testScrollIntoScrollbackDuringHold() {
+		Display display = Display.getCurrent() != null ? null : new Display();
+		try {
+			TerminalTextData data = new TerminalTextData();
+			data.setDimensions(10, 4);
+			for (int i = 0; i < 10; i++) {
+				data.setChars(i, 0, String.valueOf((char) ('0' + i)).toCharArray(), null);
+			}
+			ITerminalTextDataSnapshot snapshot = data.makeSnapshot();
+			PollingTextCanvasModel model = new PollingTextCanvasModel(snapshot);
+			model.stopPolling();
+			model.setVisibleRectangle(7, 0, 3, 4); // live screen: lines 7..9
+			model.update();
+			model.setSynchronizedOutput(true);
+			data.setChars(9, 0, "z".toCharArray(), null); // the program redraws the live screen
+			model.update();
+			assertEquals('9', model.getTerminalText().getChar(9, 0));
+			model.setVisibleRectangle(2, 0, 3, 4); // the user scrolls up into the history
+			for (int i = 2; i < 5; i++) {
+				assertEquals((char) ('0' + i), model.getTerminalText().getChar(i, 0));
+			}
+			model.setVisibleRectangle(1, 0, 6, 4); // the view grows at both ends
+			for (int i = 1; i < 7; i++) {
+				assertEquals((char) ('0' + i), model.getTerminalText().getChar(i, 0));
+			}
+			// the hold goes on: what is drawn now is not shown yet
+			data.setChars(4, 0, "x".toCharArray(), null);
+			model.update();
+			assertEquals('4', model.getTerminalText().getChar(4, 0));
+		} finally {
+			if (display != null) {
+				display.dispose();
+			}
+		}
+	}}
