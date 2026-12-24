@@ -4,3 +4,4 @@ https://github.com/eclipse-platform/eclipse.platform.releng.aggregator/issues/17
 https://github.com/eclipse-platform/eclipse.platform.releng.aggregator/issues/1923
 https://github.com/eclipse-platform/eclipse.platform.releng.aggregator/issues/2995
 https://github.com/eclipse-platform/eclipse.platform.releng.aggregator/issues/3814
+https://github.com/eclipse-platform/eclipse.platform.releng.aggregator/issues/4214
