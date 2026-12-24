@@ -375,6 +375,7 @@ public class InternalAntRunner {
 			processAntHome(false);
 			antProject.init();
 			setTypes(antProject);
+			setTasks(antProject);
 			boolean exceptionState = processProperties(AntCoreUtil.getArrayList(extraArguments));
 			if (fEarlyErrorMessage != null) {
 				if (exceptionState) {
@@ -433,6 +434,7 @@ public class InternalAntRunner {
 			processAntHome(false);
 			antProject.init();
 			setTypes(antProject);
+			setTasks(antProject);
 			processProperties(AntCoreUtil.getArrayList(extraArguments));
 
 			setProperties(antProject, false);
