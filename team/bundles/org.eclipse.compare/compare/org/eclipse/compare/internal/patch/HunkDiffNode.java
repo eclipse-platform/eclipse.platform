@@ -27,15 +27,20 @@ public class HunkDiffNode extends PatchDiffNode {
 		return createDiffNode(parent, result, fullContext, fullContext, fullContext);
 	}
 
-	public static HunkDiffNode createDiffNode(PatchFileDiffNode parent, HunkResult result, boolean ancestorFullContext, boolean leftFullContext, boolean rightFullContext) {
-		return new HunkDiffNode(result, parent, Differencer.CHANGE, getAncestorElement(result, ancestorFullContext), getLeftElement(result, leftFullContext), getRightElement(result, rightFullContext));
+	/**
+	 * Creates a node with the hunk result on the left side and the local
+	 * (unpatched) content on the right side.
+	 */
+	public static HunkDiffNode createDiffNode(PatchFileDiffNode parent, HunkResult result, boolean ancestorFullContext, boolean localFullContext, boolean resultFullContext) {
+		return new HunkDiffNode(result, parent, Differencer.CHANGE, getAncestorElement(result, ancestorFullContext),
+				getRightElement(result, resultFullContext), getLocalElement(result, localFullContext));
 	}
 
 	public static ITypedElement getRightElement(HunkResult result, boolean fullContext) {
 		return new HunkTypedElement(result, true /* isResult */, fullContext);
 	}
 
-	private static ITypedElement getLeftElement(HunkResult result,
+	private static ITypedElement getLocalElement(HunkResult result,
 			boolean fullContext) {
 		if (fullContext && !result.isOK()) {
 			return new UnmatchedHunkTypedElement(result);
@@ -51,7 +56,7 @@ public class HunkDiffNode extends PatchDiffNode {
 			// Don't provide an ancestor if the hunk didn't match or we're not doing fullContext
 			return null;
 		}
-		// Make the ancestor the same as the left so we have an incoming change
+		// Make the ancestor the same as the local side
 		return new HunkTypedElement(result, false /* before state */, result.isOK());
 	}
 
@@ -70,8 +75,8 @@ public class HunkDiffNode extends PatchDiffNode {
 	}
 
 	public boolean isManuallyMerged() {
-		Object left = getLeft();
-		if (left instanceof UnmatchedHunkTypedElement element) {
+		Object local = getRight();
+		if (local instanceof UnmatchedHunkTypedElement element) {
 			return element.isManuallyMerged();
 		}
 		return false;

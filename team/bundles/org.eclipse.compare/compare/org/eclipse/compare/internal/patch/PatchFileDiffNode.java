@@ -29,8 +29,18 @@ public class PatchFileDiffNode extends PatchDiffNode implements IContentChangeLi
 
 	private final FileDiffResult result;
 
+	/**
+	 * Creates a node with the patched file on the left side and the local
+	 * (unpatched) file on the right side. The local file is the ancestor too, so
+	 * the patch changes are made on the left side.
+	 */
 	public static PatchFileDiffNode createDiffNode(DiffNode parent, FileDiffResult result) {
-		return new PatchFileDiffNode(result, parent, getKind(result), getAncestorElement(result), getLeftElement(result), getRightElement(result));
+		int kind = getKind(result);
+		if (kind != Differencer.NO_CHANGE) {
+			kind = (kind & ~Differencer.DIRECTION_MASK) | Differencer.LEFT;
+		}
+		return new PatchFileDiffNode(result, parent, kind, getAncestorElement(result),
+				getRightElement(result), getLocalElement(result));
 	}
 
 	public static int getKind(FileDiffResult result) {
@@ -65,7 +75,7 @@ public class PatchFileDiffNode extends PatchDiffNode implements IContentChangeLi
 		return new PatchFileTypedElement(result, true);
 	}
 
-	private static ITypedElement getLeftElement(FileDiffResult result) {
+	private static ITypedElement getLocalElement(FileDiffResult result) {
 		return new PatchFileTypedElement(result, false);
 	}
 
@@ -91,11 +101,14 @@ public class PatchFileDiffNode extends PatchDiffNode implements IContentChangeLi
 	@Override
 	public void add(IDiffElement diff) {
 		super.add(diff);
-		// Listen for content changes in unmatched children so we can fire an input change
+		// Listen for content changes in unmatched children so we can fire an input change.
+		// The local content is on the right side in the patch preview and on the left
+		// side in the Synchronize view, the patch hunk side is no content change notifier.
 		if (diff instanceof HunkDiffNode node) {
-			Object left = node.getLeft();
-			if (left instanceof IContentChangeNotifier notifier) {
-				notifier.addContentChangeListener(this);
+			for (Object side : new Object[] { node.getLeft(), node.getRight() }) {
+				if (side instanceof IContentChangeNotifier notifier) {
+					notifier.addContentChangeListener(this);
+				}
 			}
 		}
 	}
@@ -109,7 +122,9 @@ public class PatchFileDiffNode extends PatchDiffNode implements IContentChangeLi
 	public int getKind() {
 		int kind = super.getKind();
 		if (kind == Differencer.NO_CHANGE && getPatcher().hasCachedContents(getDiffResult().getDiff())) {
-			return Differencer.CHANGE | Differencer.RIGHT;
+			// the patched file is on the left side in the patch preview, see createDiffNode()
+			boolean patchOnLeft = getLeft() instanceof PatchFileTypedElement;
+			return Differencer.CHANGE | (patchOnLeft ? Differencer.LEFT : Differencer.RIGHT);
 		}
 		return kind;
 	}

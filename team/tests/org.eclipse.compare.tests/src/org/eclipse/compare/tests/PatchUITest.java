@@ -15,16 +15,29 @@ package org.eclipse.compare.tests;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.eclipse.compare.tests.DisplayUtils.processQueuedEvents;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 
 import org.eclipse.compare.CompareConfiguration;
+import org.eclipse.compare.IStreamContentAccessor;
+import org.eclipse.compare.ITypedElement;
 import org.eclipse.compare.internal.CompareUIPlugin;
+import org.eclipse.compare.internal.core.patch.HunkResult;
+import org.eclipse.compare.internal.patch.HunkDiffNode;
+import org.eclipse.compare.internal.patch.PatchCompareEditorInput;
+import org.eclipse.compare.internal.patch.PatchFileDiffNode;
 import org.eclipse.compare.internal.patch.PatchMessages;
 import org.eclipse.compare.internal.patch.PatchWizard;
 import org.eclipse.compare.internal.patch.PatchWizardDialog;
+import org.eclipse.compare.internal.patch.UnmatchedHunkTypedElement;
+import org.eclipse.compare.structuremergeviewer.Differencer;
+import org.eclipse.compare.structuremergeviewer.IDiffContainer;
+import org.eclipse.compare.structuremergeviewer.IDiffElement;
 import org.eclipse.core.internal.resources.WorkspaceRoot;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
@@ -36,6 +49,8 @@ import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.core.runtime.preferences.InstanceScope;
 import org.eclipse.jface.resource.ImageDescriptor;
+import org.eclipse.jface.viewers.OpenEvent;
+import org.eclipse.jface.viewers.StructuredSelection;
 import org.eclipse.jface.viewers.TreePath;
 import org.eclipse.jface.viewers.TreeSelection;
 import org.eclipse.jface.viewers.TreeViewer;
@@ -173,6 +188,120 @@ public class PatchUITest {
 	}
 
 	/**
+	 * With the default "natural" order the preview page displays the local
+	 * (unpatched) content on the left and the patched content on the right. The
+	 * viewers mirror the input in this order, so the input itself has the patch
+	 * result on its left side and the local content on its right side.
+	 */
+	@Test
+	public void testPreviewPageInputSides() throws Exception {
+		copyIntoWorkspace("context.txt");
+		String patchText = """
+				### Eclipse Workspace Patch 1.0
+				#P ApplyPatchTest
+				Index: context.txt
+				===================================================================
+				--- context.txt
+				+++ context.txt
+				@@ -9 +9 @@
+				-[i]
+				+[i1]
+				@@ -15 +15 @@
+				-[unknown]
+				+[o1]
+				""";
+		IFile patchFile = testProject.getFile("sides.patch");
+		patchFile.create(new ByteArrayInputStream(patchText.getBytes(StandardCharsets.UTF_8)), true, null);
+
+		openPatchWizard(patchFile);
+		try {
+			assertThat(wizard.getPageCount()).isEqualTo(1);
+			processQueuedEvents();
+			PatchCompareEditorInput input = (PatchCompareEditorInput) ReflectionUtils.getField(wizard.getPages()[0],
+					"fInput");
+			CompareConfiguration cc = input.getCompareConfiguration();
+
+			// only the local (right) side can be edited
+			assertFalse(cc.isLeftEditable());
+			assertTrue(cc.isRightEditable());
+
+			// file node: left is the patched file, right (and ancestor) is the local file
+			PatchFileDiffNode fileNode = findFileNode(input.getRoot());
+			assertThat(fileNode).isNotNull();
+			assertThat(fileNode.getKind() & Differencer.DIRECTION_MASK).isEqualTo(Differencer.LEFT);
+			assertThat(getContents(fileNode.getLeft())).contains("[i1]");
+			assertThat(getContents(fileNode.getRight())).doesNotContain("[i1]").contains("[i]");
+			assertThat(getContents(fileNode.getAncestor())).isEqualTo(getContents(fileNode.getRight()));
+
+			fireOpen(input, fileNode);
+			assertThat(cc.getLeftLabel(fileNode)).isEqualTo(PatchMessages.PatcherCompareEditorInput_AfterPatch);
+			assertThat(cc.getRightLabel(fileNode)).isEqualTo(PatchMessages.PatcherCompareEditorInput_LocalCopy);
+
+			// unmatched hunk: left is the orphaned hunk, right is the editable local file
+			HunkDiffNode unmatchedNode = null;
+			for (IDiffElement child : fileNode.getChildren()) {
+				if (child instanceof HunkDiffNode hunkNode) {
+					unmatchedNode = hunkNode;
+				}
+			}
+			assertThat(unmatchedNode).isNotNull();
+			assertFalse(unmatchedNode.getHunkResult().isOK());
+			assertThat(unmatchedNode.getLeft()).isNotInstanceOf(UnmatchedHunkTypedElement.class);
+			assertThat(unmatchedNode.getRight()).isInstanceOf(UnmatchedHunkTypedElement.class);
+
+			fireOpen(input, unmatchedNode);
+			assertThat(cc.getLeftLabel(unmatchedNode)).isEqualTo(PatchMessages.PreviewPatchPage2_OrphanedHunk);
+			assertThat(cc.getRightLabel(unmatchedNode)).isEqualTo(PatchMessages.PreviewPatchPage2_PatchedLocalFile);
+
+			// matched hunk (as created with "Show matched hunks"): left is the hunk
+			// result, right is the local content
+			HunkResult matched = null;
+			for (HunkResult hunkResult : fileNode.getDiffResult().getHunkResults()) {
+				if (hunkResult.isOK()) {
+					matched = hunkResult;
+				}
+			}
+			assertThat(matched).isNotNull();
+			HunkDiffNode matchedNode = HunkDiffNode.createDiffNode(fileNode, matched, false, true, false);
+			assertThat(getContents(matchedNode.getLeft())).contains("[i1]");
+			assertThat(getContents(matchedNode.getRight())).doesNotContain("[i1]").contains("[i]");
+
+			fireOpen(input, matchedNode);
+			assertThat(cc.getLeftLabel(matchedNode)).isEqualTo(PatchMessages.PreviewPatchPage2_MatchedHunk);
+			assertThat(cc.getRightLabel(matchedNode)).isEqualTo(PatchMessages.PatcherCompareEditorInput_LocalCopy);
+		} finally {
+			wizardDialog.close();
+		}
+	}
+
+	private static PatchFileDiffNode findFileNode(IDiffElement element) {
+		if (element instanceof PatchFileDiffNode fileNode) {
+			return fileNode;
+		}
+		if (element instanceof IDiffContainer container) {
+			for (IDiffElement child : container.getChildren()) {
+				PatchFileDiffNode node = findFileNode(child);
+				if (node != null) {
+					return node;
+				}
+			}
+		}
+		return null;
+	}
+
+	private static String getContents(ITypedElement element) throws Exception {
+		assertThat(element).isInstanceOf(IStreamContentAccessor.class);
+		try (InputStream is = ((IStreamContentAccessor) element).getContents()) {
+			return PatchUtils.asString(is);
+		}
+	}
+
+	private static void fireOpen(PatchCompareEditorInput input, Object node) throws Exception {
+		TreeViewer viewer = input.getViewer();
+		ReflectionUtils.callMethod(viewer, "fireOpen", new OpenEvent(viewer, new StructuredSelection(node)));
+	}
+
+	/**
 	 * Returns the value that is currently stored for the line delimiter.
 	 *
 	 * @param node
@@ -201,10 +330,13 @@ public class PatchUITest {
 	}
 
 	private void openPatchWizard() {
+		openPatchWizard(null);
+	}
+
+	private void openPatchWizard(IStorage patch) {
 		ImageDescriptor patchWizardImage = CompareUIPlugin.getImageDescriptor("wizban/applypatch_wizban.svg");
 		String patchWizardTitle = PatchMessages.PatchWizard_title;
 
-		IStorage patch = null;
 		IResource target = null;
 		CompareConfiguration configuration = new CompareConfiguration();
 
