@@ -113,7 +113,7 @@ public abstract class InternalBuilder {
 	 * @see IncrementalProjectBuilder#rememberLastBuiltState()
 	 */
 	protected IResourceDelta getDelta(IProject aProject) {
-		return buildManager.getDelta(aProject);
+		return buildManager.getDelta(this, aProject);
 	}
 
 	/**

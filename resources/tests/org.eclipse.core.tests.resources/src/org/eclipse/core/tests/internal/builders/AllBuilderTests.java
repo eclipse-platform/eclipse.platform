@@ -31,6 +31,7 @@ import org.junit.platform.suite.api.Suite;
 		ComputeProjectOrderTest.class, //
 		CustomBuildTriggerTest.class, //
 		EmptyDeltaTest.class, //
+		GetDeltaFromInactiveBuilderTest.class, //
 		MultiProjectBuildTest.class, //
 		ParallelBuildChainTest.class, //
 		RebuildTest.class, //

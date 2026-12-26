@@ -1070,14 +1070,27 @@ public class BuildManager implements ICoreConstants, IManager, ILifecycleListene
 	 * <p>
 	 * Deltas are computed once and cached for efficiency.
 	 *
+	 * @param caller the builder asking for the delta
 	 * @param project the project to get a delta for
 	 */
-	IResourceDelta getDelta(IProject project) {
+	IResourceDelta getDelta(InternalBuilder caller, IProject project) {
 		try {
 			lock.acquire();
 			if (currentTree == null) {
 				if (Policy.DEBUG_BUILD_FAILURE) {
 					Policy.debug("Build: no tree for delta " + debugBuilder() + " [" + debugProject() + "]"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+				}
+				return null;
+			}
+			if (!currentBuilders.contains(caller)) {
+				// The builder is not running (e.g. it asks for a delta from a background job
+				// after its build() method returned). Its delta can't be computed anymore, and
+				// computing it against the state of another, currently running builder would
+				// both return a wrong delta and freeze the workspace tree that builder is
+				// currently working on (see ResourceDeltaFactory.computeDelta()).
+				if (Policy.DEBUG_BUILD_FAILURE) {
+					Policy.debug("Build: delta requested by a builder that is not running: " + caller + " [" //$NON-NLS-1$ //$NON-NLS-2$
+							+ Thread.currentThread().getName() + "] " + project.getFullPath()); //$NON-NLS-1$
 				}
 				return null;
 			}
