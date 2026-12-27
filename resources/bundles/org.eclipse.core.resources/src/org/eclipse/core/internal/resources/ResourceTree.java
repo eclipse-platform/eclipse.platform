@@ -65,16 +65,29 @@ class ResourceTree implements IResourceTree {
 	private final ILock lock;
 	private final MultiStatus multistatus;
 	private final int updateFlags;
+	private final Workspace workspace;
 
 	/**
 	 * Constructor for this class.
 	 */
-	public ResourceTree(FileSystemResourceManager localManager, ILock lock, MultiStatus status, int updateFlags) {
+	public ResourceTree(Workspace workspace, FileSystemResourceManager localManager, ILock lock, MultiStatus status, int updateFlags) {
 		super();
+		this.workspace = workspace;
 		this.localManager = localManager;
 		this.lock = lock;
 		this.multistatus = status;
 		this.updateFlags = updateFlags;
+	}
+
+	/**
+	 * Acquires the workspace lock in order to modify the workspace tree. Since
+	 * the lock was released while the move/delete hook was running, other
+	 * threads may have run in between and left the workspace tree immutable, so
+	 * make sure it is open again before it gets modified.
+	 */
+	private void acquireLockForWrite() {
+		lock.acquire();
+		workspace.reopenTreeIfImmutable();
 	}
 
 	/**
@@ -151,7 +164,7 @@ class ResourceTree implements IResourceTree {
 	public void deletedFile(IFile file) {
 		Assert.isLegal(isValid);
 		try {
-			lock.acquire();
+			acquireLockForWrite();
 			// Do nothing if the resource doesn't exist.
 			if (!file.exists()) {
 				return;
@@ -176,7 +189,7 @@ class ResourceTree implements IResourceTree {
 	public void deletedFolder(IFolder folder) {
 		Assert.isLegal(isValid);
 		try {
-			lock.acquire();
+			acquireLockForWrite();
 			// Do nothing if the resource doesn't exist.
 			if (!folder.exists()) {
 				return;
@@ -201,7 +214,7 @@ class ResourceTree implements IResourceTree {
 	public void deletedProject(IProject target) {
 		Assert.isLegal(isValid);
 		try {
-			lock.acquire();
+			acquireLockForWrite();
 			// Do nothing if the resource doesn't exist.
 			if (!target.exists()) {
 				return;
@@ -564,7 +577,7 @@ class ResourceTree implements IResourceTree {
 	public void movedFile(IFile source, IFile destination) {
 		Assert.isLegal(isValid);
 		try {
-			lock.acquire();
+			acquireLockForWrite();
 			// Do nothing if the resource doesn't exist.
 			if (!source.exists()) {
 				return;
@@ -623,7 +636,7 @@ class ResourceTree implements IResourceTree {
 	public void movedFolderSubtree(IFolder source, IFolder destination) {
 		Assert.isLegal(isValid);
 		try {
-			lock.acquire();
+			acquireLockForWrite();
 			// Do nothing if the source resource doesn't exist.
 			if (!source.exists()) {
 				return;
@@ -683,7 +696,7 @@ class ResourceTree implements IResourceTree {
 	public boolean movedProjectSubtree(IProject project, IProjectDescription destDescription) {
 		Assert.isLegal(isValid);
 		try {
-			lock.acquire();
+			acquireLockForWrite();
 			// Do nothing if the source resource doesn't exist.
 			if (!project.exists()) {
 				return true;
@@ -845,7 +858,7 @@ class ResourceTree implements IResourceTree {
 	public void standardDeleteFile(IFile file, int flags, IProgressMonitor monitor) {
 		Assert.isLegal(isValid);
 		try {
-			lock.acquire();
+			acquireLockForWrite();
 			internalDeleteFile(file, flags, monitor);
 		} finally {
 			lock.release();
@@ -859,7 +872,7 @@ class ResourceTree implements IResourceTree {
 	public void standardDeleteFolder(IFolder folder, int flags, IProgressMonitor monitor) {
 		Assert.isLegal(isValid);
 		try {
-			lock.acquire();
+			acquireLockForWrite();
 			internalDeleteFolder(folder, flags, monitor);
 		} catch (OperationCanceledException oce) {
 			safeRefresh(folder);
@@ -877,7 +890,7 @@ class ResourceTree implements IResourceTree {
 	public void standardDeleteProject(IProject project, int flags, IProgressMonitor monitor) {
 		Assert.isLegal(isValid);
 		try {
-			lock.acquire();
+			acquireLockForWrite();
 			String message = NLS.bind(Messages.resources_deleting, project.getFullPath());
 			monitor.beginTask(message, Policy.totalWork);
 			// Do nothing if the project doesn't exist in the workspace tree.
@@ -954,7 +967,7 @@ class ResourceTree implements IResourceTree {
 	public void standardMoveFile(IFile source, IFile destination, int flags, IProgressMonitor monitor) {
 		Assert.isLegal(isValid);
 		try {
-			lock.acquire();
+			acquireLockForWrite();
 			String message = NLS.bind(Messages.resources_moving, source.getFullPath());
 			monitor.beginTask(message, Policy.totalWork);
 
@@ -1032,7 +1045,7 @@ class ResourceTree implements IResourceTree {
 	public void standardMoveFolder(IFolder source, IFolder destination, int flags, IProgressMonitor monitor) {
 		Assert.isLegal(isValid);
 		try {
-			lock.acquire();
+			acquireLockForWrite();
 			String message = NLS.bind(Messages.resources_moving, source.getFullPath());
 			monitor.beginTask(message, 100);
 
@@ -1101,7 +1114,7 @@ class ResourceTree implements IResourceTree {
 	public void standardMoveProject(IProject source, IProjectDescription description, int flags, IProgressMonitor monitor) {
 		Assert.isLegal(isValid);
 		try {
-			lock.acquire();
+			acquireLockForWrite();
 			String message = NLS.bind(Messages.resources_moving, source.getFullPath());
 			monitor.beginTask(message, Policy.totalWork);
 
@@ -1185,7 +1198,7 @@ class ResourceTree implements IResourceTree {
 	public void updateMovedFileTimestamp(IFile file, long timestamp) {
 		Assert.isLegal(isValid);
 		try {
-			lock.acquire();
+			acquireLockForWrite();
 			// Do nothing if the file doesn't exist in the workspace tree.
 			if (!file.exists()) {
 				return;
