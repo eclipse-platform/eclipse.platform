@@ -38,8 +38,8 @@ public class HideAllDiffsRunnable implements Runnable {
 
 	static final String COMMAND_ID = "org.eclipse.compare.hideAllDiffs"; //$NON-NLS-1$
 
-	private IAnnotationModel model;
-	private ITextViewer tv;
+	private final IAnnotationModel model;
+	private final ITextViewer tv;
 	private final boolean notifyEvents;
 
 	public HideAllDiffsRunnable(ITextViewer tv, IAnnotationModel model) {

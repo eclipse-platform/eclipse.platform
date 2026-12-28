@@ -35,9 +35,9 @@ import org.eclipse.jface.text.source.IAnnotationModel;
 
 public class PreviousRunnable implements Runnable {
 
-	private ITextViewer tv;
-	private IAnnotationModel model;
-	private ToolBarManager tm;
+	private final ITextViewer tv;
+	private final IAnnotationModel model;
+	private final ToolBarManager tm;
 
 	public PreviousRunnable(ITextViewer tv, IAnnotationModel model, ToolBarManager tm) {
 		this.tv = tv;

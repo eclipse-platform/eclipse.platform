@@ -35,8 +35,8 @@ import org.eclipse.jface.text.source.IAnnotationModel;
 import org.eclipse.jface.text.source.ISourceViewerExtension5;
 
 public class UndoAllRunnable implements Runnable {
-	private ITextViewer tv;
-	private IAnnotationModel model;
+	private final ITextViewer tv;
+	private final IAnnotationModel model;
 
 	public UndoAllRunnable(ITextViewer tv, IAnnotationModel model) {
 		this.tv = tv;
