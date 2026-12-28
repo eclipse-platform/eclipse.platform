@@ -34,7 +34,6 @@ import org.eclipse.equinox.app.IApplicationContext;
 import org.eclipse.osgi.service.datalocation.Location;
 import org.eclipse.osgi.service.debug.DebugOptions;
 import org.eclipse.osgi.service.environment.EnvironmentInfo;
-import org.eclipse.osgi.service.resolver.PlatformAdmin;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.FrameworkUtil;
 
@@ -964,7 +963,7 @@ public final class Platform {
 	 * changes. This can be used for invalidating caches that are based on
 	 * the set of currently installed plug-ins. (e.g. extensions)
 	 * <p>
-	 * Clients are also able to acquire the {@link PlatformAdmin} service
+	 * Clients are also able to acquire the {@link org.eclipse.osgi.service.resolver.PlatformAdmin} service
 	 * and get the timestamp from its state object.
 	 * </p>
 	 * @return a number related to the set of installed plug-ins

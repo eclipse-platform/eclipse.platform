@@ -12,7 +12,6 @@ Export-Package: org.eclipse.core.internal.preferences.legacy;x-internal:=true,
   uses:="org.eclipse.core.runtime.content,
    org.eclipse.core.runtime.preferences,
    org.eclipse.osgi.service.datalocation,
-   org.eclipse.osgi.service.resolver,
    org.osgi.framework"
 Require-Bundle: org.eclipse.osgi;bundle-version="[3.23.0,4.0.0)";visibility:=reexport,
  org.eclipse.equinox.common;bundle-version="[3.20.0,4.0.0)";visibility:=reexport,
