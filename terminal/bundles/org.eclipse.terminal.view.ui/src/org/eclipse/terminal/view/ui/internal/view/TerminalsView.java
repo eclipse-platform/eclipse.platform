@@ -95,7 +95,7 @@ public class TerminalsView extends ViewPart implements ITerminalsView, IShowInTa
 	private final TerminalsViewMementoHandler mementoHandler = new TerminalsViewMementoHandler();
 
 	@SuppressWarnings("restriction")
-	private IPreferenceStore preferenceStore = TerminalPlugin.getDefault().getPreferenceStore();
+	private final IPreferenceStore preferenceStore = TerminalPlugin.getDefault().getPreferenceStore();
 
 	/**
 	 * "dummy" transfer just to store the information needed for the DnD
