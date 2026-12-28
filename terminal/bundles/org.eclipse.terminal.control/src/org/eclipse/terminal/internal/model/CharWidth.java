@@ -136,9 +136,9 @@ public final class CharWidth {
 			int mid = (lo + hi) >>> 1, i = mid * 2;
 			if (codePoint < WIDE_RANGES[i]) {
 				hi = mid - 1;
-			} else if (codePoint > WIDE_RANGES[i + 1])
+			} else if (codePoint > WIDE_RANGES[i + 1]) {
 				lo = mid + 1;
-			else {
+			} else {
 				return true;
 			}
 		}
