@@ -35,7 +35,7 @@ public class SortLaunchConfigurationAction extends Action {
 	 */
 	public static final String ID_SORT_ACTION = DebugUIPlugin.getUniqueIdentifier() + ".ID_SORT_ACTION"; //$NON-NLS-1$
 
-	private LaunchConfigurationFilteredTree fTree;
+	private final LaunchConfigurationFilteredTree fTree;
 
 	public SortLaunchConfigurationAction(LaunchConfigurationFilteredTree tree) {
 		super(LaunchConfigurationsMessages.SortLaunchConfigurationAction, IAction.AS_CHECK_BOX);
