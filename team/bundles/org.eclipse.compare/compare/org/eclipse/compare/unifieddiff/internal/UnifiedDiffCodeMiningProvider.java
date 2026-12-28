@@ -763,7 +763,7 @@ public class UnifiedDiffCodeMiningProvider extends AbstractCodeMiningProvider {
 		private final int tabWidth;
 		private final ITextViewer viewer;
 		private final List<DetailedDiffRange> detailedDiffRanges;
-		private UnifiedDiff diff;
+		private final UnifiedDiff diff;
 		private List<StyleRange> styleRanges;
 		private final HashMap<Font, Map<Integer, Font>> styledFonts = new HashMap<>();
 		private Rectangle lastRectangle;
@@ -1808,7 +1808,7 @@ public class UnifiedDiffCodeMiningProvider extends AbstractCodeMiningProvider {
 		private final BandBorder bandBorder;
 		private final UnifiedDiff diff;
 		private final int tabWidth;
-		private ITextViewer viewer;
+		private final ITextViewer viewer;
 
 		private final List<DetailedDiffRange> detailedDiffRanges;
 

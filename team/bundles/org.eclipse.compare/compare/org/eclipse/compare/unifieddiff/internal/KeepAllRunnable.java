@@ -30,8 +30,8 @@ import org.eclipse.jface.text.source.IAnnotationModel;
 import org.eclipse.jface.text.source.ISourceViewerExtension5;
 
 public class KeepAllRunnable implements Runnable {
-	private ITextViewer tv;
-	private IAnnotationModel model;
+	private final ITextViewer tv;
+	private final IAnnotationModel model;
 
 	public KeepAllRunnable(ITextViewer tv, IAnnotationModel model) {
 		this.tv = tv;

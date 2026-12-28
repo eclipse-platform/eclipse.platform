@@ -40,8 +40,8 @@ import org.eclipse.ui.ISharedImages;
 import org.eclipse.ui.PlatformUI;
 
 public class AcceptAllRunnable implements Runnable {
-	private IAnnotationModel model;
-	private ITextViewer tv;
+	private final IAnnotationModel model;
+	private final ITextViewer tv;
 	private final ToolbarAction action;
 
 	public AcceptAllRunnable(ITextViewer tv, IAnnotationModel model) {
