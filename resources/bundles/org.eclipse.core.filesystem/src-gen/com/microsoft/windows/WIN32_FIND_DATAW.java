@@ -28,10 +28,114 @@ import static java.lang.foreign.MemoryLayout.PathElement.*;
  * } WIN32_FIND_DATAW
  * }
  */
-public class WIN32_FIND_DATAW extends _WIN32_FIND_DATAW {
+public class WIN32_FIND_DATAW {
 
     WIN32_FIND_DATAW() {
         // Should not be called directly
+    }
+
+    private static final GroupLayout $LAYOUT = MemoryLayout.structLayout(
+        FileAPI.C_LONG.withName("dwFileAttributes"),
+        FILETIME.layout().withName("ftCreationTime"),
+        FILETIME.layout().withName("ftLastAccessTime"),
+        FILETIME.layout().withName("ftLastWriteTime"),
+        FileAPI.C_LONG.withName("nFileSizeHigh"),
+        FileAPI.C_LONG.withName("nFileSizeLow"),
+        FileAPI.C_LONG.withName("dwReserved0"),
+        FileAPI.C_LONG.withName("dwReserved1"),
+        MemoryLayout.sequenceLayout(260, FileAPI.C_SHORT).withName("cFileName"),
+        MemoryLayout.sequenceLayout(14, FileAPI.C_SHORT).withName("cAlternateFileName")
+    ).withName("_WIN32_FIND_DATAW");
+
+    /**
+     * The layout of this struct
+     */
+    public static final GroupLayout layout() {
+        return $LAYOUT;
+    }
+
+    private static final OfInt dwFileAttributes$LAYOUT = (OfInt)$LAYOUT.select(groupElement("dwFileAttributes"));
+
+    private static final long dwFileAttributes$OFFSET = $LAYOUT.byteOffset(groupElement("dwFileAttributes"));
+
+    /**
+     * Getter for field:
+     * {@snippet lang=c :
+     * DWORD dwFileAttributes
+     * }
+     */
+    public static int dwFileAttributes(MemorySegment struct) {
+        return struct.get(dwFileAttributes$LAYOUT, dwFileAttributes$OFFSET);
+    }
+
+    private static final GroupLayout ftLastWriteTime$LAYOUT = (GroupLayout)$LAYOUT.select(groupElement("ftLastWriteTime"));
+
+    private static final long ftLastWriteTime$OFFSET = $LAYOUT.byteOffset(groupElement("ftLastWriteTime"));
+
+    /**
+     * Getter for field:
+     * {@snippet lang=c :
+     * FILETIME ftLastWriteTime
+     * }
+     */
+    public static MemorySegment ftLastWriteTime(MemorySegment struct) {
+        return struct.asSlice(ftLastWriteTime$OFFSET, ftLastWriteTime$LAYOUT.byteSize());
+    }
+
+    private static final OfInt nFileSizeHigh$LAYOUT = (OfInt)$LAYOUT.select(groupElement("nFileSizeHigh"));
+
+    private static final long nFileSizeHigh$OFFSET = $LAYOUT.byteOffset(groupElement("nFileSizeHigh"));
+
+    /**
+     * Getter for field:
+     * {@snippet lang=c :
+     * DWORD nFileSizeHigh
+     * }
+     */
+    public static int nFileSizeHigh(MemorySegment struct) {
+        return struct.get(nFileSizeHigh$LAYOUT, nFileSizeHigh$OFFSET);
+    }
+
+    private static final OfInt nFileSizeLow$LAYOUT = (OfInt)$LAYOUT.select(groupElement("nFileSizeLow"));
+
+    private static final long nFileSizeLow$OFFSET = $LAYOUT.byteOffset(groupElement("nFileSizeLow"));
+
+    /**
+     * Getter for field:
+     * {@snippet lang=c :
+     * DWORD nFileSizeLow
+     * }
+     */
+    public static int nFileSizeLow(MemorySegment struct) {
+        return struct.get(nFileSizeLow$LAYOUT, nFileSizeLow$OFFSET);
+    }
+
+    private static final OfInt dwReserved0$LAYOUT = (OfInt)$LAYOUT.select(groupElement("dwReserved0"));
+
+    private static final long dwReserved0$OFFSET = $LAYOUT.byteOffset(groupElement("dwReserved0"));
+
+    /**
+     * Getter for field:
+     * {@snippet lang=c :
+     * DWORD dwReserved0
+     * }
+     */
+    public static int dwReserved0(MemorySegment struct) {
+        return struct.get(dwReserved0$LAYOUT, dwReserved0$OFFSET);
+    }
+
+    private static final SequenceLayout cFileName$LAYOUT = (SequenceLayout)$LAYOUT.select(groupElement("cFileName"));
+
+    private static final long cFileName$OFFSET = $LAYOUT.byteOffset(groupElement("cFileName"));
+
+    /**
+     * Getter for field:
+     * {@snippet lang=c :
+     * WCHAR cFileName[260]
+     * }
+     */
+    public static MemorySegment cFileName(MemorySegment struct) {
+        return struct.asSlice(cFileName$OFFSET, cFileName$LAYOUT.byteSize());
     }
 }
 

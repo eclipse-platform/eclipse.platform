@@ -91,36 +91,6 @@ public class FileAPI extends FileAPI$shared {
     }
 
     /**
-     * Function descriptor for:
-     * {@snippet lang=c :
-     * BOOL FindClose(HANDLE hFindFile)
-     * }
-     */
-    public static FunctionDescriptor FindClose$descriptor() {
-        return FindClose.DESC;
-    }
-
-    /**
-     * Downcall method handle for:
-     * {@snippet lang=c :
-     * BOOL FindClose(HANDLE hFindFile)
-     * }
-     */
-    public static MethodHandle FindClose$handle() {
-        return FindClose.HANDLE;
-    }
-
-    /**
-     * Address for:
-     * {@snippet lang=c :
-     * BOOL FindClose(HANDLE hFindFile)
-     * }
-     */
-    public static MemorySegment FindClose$address() {
-        return FindClose.ADDR;
-    }
-
-    /**
      * {@snippet lang=c :
      * BOOL FindClose(HANDLE hFindFile)
      * }
@@ -147,8 +117,6 @@ public class FileAPI extends FileAPI$shared {
         );
 
         public static final MemorySegment ADDR = SYMBOL_LOOKUP.findOrThrow("FindFirstFileW");
-
-        public static final MethodHandle HANDLE = Linker.nativeLinker().downcallHandle(ADDR, DESC);
     }
 
     /**
@@ -162,16 +130,6 @@ public class FileAPI extends FileAPI$shared {
     }
 
     /**
-     * Downcall method handle for:
-     * {@snippet lang=c :
-     * HANDLE FindFirstFileW(LPCWSTR lpFileName, LPWIN32_FIND_DATAW lpFindFileData)
-     * }
-     */
-    public static MethodHandle FindFirstFileW$handle() {
-        return FindFirstFileW.HANDLE;
-    }
-
-    /**
      * Address for:
      * {@snippet lang=c :
      * HANDLE FindFirstFileW(LPCWSTR lpFileName, LPWIN32_FIND_DATAW lpFindFileData)
@@ -179,25 +137,6 @@ public class FileAPI extends FileAPI$shared {
      */
     public static MemorySegment FindFirstFileW$address() {
         return FindFirstFileW.ADDR;
-    }
-
-    /**
-     * {@snippet lang=c :
-     * HANDLE FindFirstFileW(LPCWSTR lpFileName, LPWIN32_FIND_DATAW lpFindFileData)
-     * }
-     */
-    public static MemorySegment FindFirstFileW(MemorySegment lpFileName, MemorySegment lpFindFileData) {
-        var mh$ = FindFirstFileW.HANDLE;
-        try {
-            if (TRACE_DOWNCALLS) {
-                traceDowncall("FindFirstFileW", lpFileName, lpFindFileData);
-            }
-            return (MemorySegment)mh$.invokeExact(lpFileName, lpFindFileData);
-        } catch (Error | RuntimeException ex) {
-           throw ex;
-        } catch (Throwable ex$) {
-           throw new AssertionError("should not reach here", ex$);
-        }
     }
 
     private static class GetFileAttributesW {
@@ -209,36 +148,6 @@ public class FileAPI extends FileAPI$shared {
         public static final MemorySegment ADDR = SYMBOL_LOOKUP.findOrThrow("GetFileAttributesW");
 
         public static final MethodHandle HANDLE = Linker.nativeLinker().downcallHandle(ADDR, DESC);
-    }
-
-    /**
-     * Function descriptor for:
-     * {@snippet lang=c :
-     * DWORD GetFileAttributesW(LPCWSTR lpFileName)
-     * }
-     */
-    public static FunctionDescriptor GetFileAttributesW$descriptor() {
-        return GetFileAttributesW.DESC;
-    }
-
-    /**
-     * Downcall method handle for:
-     * {@snippet lang=c :
-     * DWORD GetFileAttributesW(LPCWSTR lpFileName)
-     * }
-     */
-    public static MethodHandle GetFileAttributesW$handle() {
-        return GetFileAttributesW.HANDLE;
-    }
-
-    /**
-     * Address for:
-     * {@snippet lang=c :
-     * DWORD GetFileAttributesW(LPCWSTR lpFileName)
-     * }
-     */
-    public static MemorySegment GetFileAttributesW$address() {
-        return GetFileAttributesW.ADDR;
     }
 
     /**
@@ -274,36 +183,6 @@ public class FileAPI extends FileAPI$shared {
     }
 
     /**
-     * Function descriptor for:
-     * {@snippet lang=c :
-     * DWORD GetShortPathNameW(LPCWSTR lpszLongPath, LPWSTR lpszShortPath, DWORD cchBuffer)
-     * }
-     */
-    public static FunctionDescriptor GetShortPathNameW$descriptor() {
-        return GetShortPathNameW.DESC;
-    }
-
-    /**
-     * Downcall method handle for:
-     * {@snippet lang=c :
-     * DWORD GetShortPathNameW(LPCWSTR lpszLongPath, LPWSTR lpszShortPath, DWORD cchBuffer)
-     * }
-     */
-    public static MethodHandle GetShortPathNameW$handle() {
-        return GetShortPathNameW.HANDLE;
-    }
-
-    /**
-     * Address for:
-     * {@snippet lang=c :
-     * DWORD GetShortPathNameW(LPCWSTR lpszLongPath, LPWSTR lpszShortPath, DWORD cchBuffer)
-     * }
-     */
-    public static MemorySegment GetShortPathNameW$address() {
-        return GetShortPathNameW.ADDR;
-    }
-
-    /**
      * {@snippet lang=c :
      * DWORD GetShortPathNameW(LPCWSTR lpszLongPath, LPWSTR lpszShortPath, DWORD cchBuffer)
      * }
@@ -332,36 +211,6 @@ public class FileAPI extends FileAPI$shared {
         public static final MemorySegment ADDR = SYMBOL_LOOKUP.findOrThrow("SetFileAttributesW");
 
         public static final MethodHandle HANDLE = Linker.nativeLinker().downcallHandle(ADDR, DESC);
-    }
-
-    /**
-     * Function descriptor for:
-     * {@snippet lang=c :
-     * BOOL SetFileAttributesW(LPCWSTR lpFileName, DWORD dwFileAttributes)
-     * }
-     */
-    public static FunctionDescriptor SetFileAttributesW$descriptor() {
-        return SetFileAttributesW.DESC;
-    }
-
-    /**
-     * Downcall method handle for:
-     * {@snippet lang=c :
-     * BOOL SetFileAttributesW(LPCWSTR lpFileName, DWORD dwFileAttributes)
-     * }
-     */
-    public static MethodHandle SetFileAttributesW$handle() {
-        return SetFileAttributesW.HANDLE;
-    }
-
-    /**
-     * Address for:
-     * {@snippet lang=c :
-     * BOOL SetFileAttributesW(LPCWSTR lpFileName, DWORD dwFileAttributes)
-     * }
-     */
-    public static MemorySegment SetFileAttributesW$address() {
-        return SetFileAttributesW.ADDR;
     }
 
     /**

@@ -20,10 +20,50 @@ import static java.lang.foreign.MemoryLayout.PathElement.*;
  * } FILETIME
  * }
  */
-public class FILETIME extends _FILETIME {
+public class FILETIME {
 
     FILETIME() {
         // Should not be called directly
+    }
+
+    private static final GroupLayout $LAYOUT = MemoryLayout.structLayout(
+        FileAPI.C_LONG.withName("dwLowDateTime"),
+        FileAPI.C_LONG.withName("dwHighDateTime")
+    ).withName("_FILETIME");
+
+    /**
+     * The layout of this struct
+     */
+    public static final GroupLayout layout() {
+        return $LAYOUT;
+    }
+
+    private static final OfInt dwLowDateTime$LAYOUT = (OfInt)$LAYOUT.select(groupElement("dwLowDateTime"));
+
+    private static final long dwLowDateTime$OFFSET = $LAYOUT.byteOffset(groupElement("dwLowDateTime"));
+
+    /**
+     * Getter for field:
+     * {@snippet lang=c :
+     * DWORD dwLowDateTime
+     * }
+     */
+    public static int dwLowDateTime(MemorySegment struct) {
+        return struct.get(dwLowDateTime$LAYOUT, dwLowDateTime$OFFSET);
+    }
+
+    private static final OfInt dwHighDateTime$LAYOUT = (OfInt)$LAYOUT.select(groupElement("dwHighDateTime"));
+
+    private static final long dwHighDateTime$OFFSET = $LAYOUT.byteOffset(groupElement("dwHighDateTime"));
+
+    /**
+     * Getter for field:
+     * {@snippet lang=c :
+     * DWORD dwHighDateTime
+     * }
+     */
+    public static int dwHighDateTime(MemorySegment struct) {
+        return struct.get(dwHighDateTime$LAYOUT, dwHighDateTime$OFFSET);
     }
 }
 

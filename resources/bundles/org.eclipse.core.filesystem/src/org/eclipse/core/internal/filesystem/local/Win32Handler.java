@@ -96,7 +96,6 @@ public class Win32Handler extends NativeHandler {
 		}
 		try (Arena arena = Arena.ofConfined()) {
 			MemorySegment lpFileName = allocateWideString(target, arena);
-			@SuppressWarnings("static-access")
 			MemorySegment lpFindFileData = arena.allocate(WIN32_FIND_DATAW.layout());
 			MemorySegment capturedError = arena.allocate(LAST_ERROR_CAPTURE_LAYOUT);
 
@@ -274,7 +273,6 @@ public class Win32Handler extends NativeHandler {
 		}
 	}
 
-	@SuppressWarnings("static-access")
 	private static void convertFindDataWToFileInfo(MemorySegment mem, FileInfo info, Path file) throws IOException {
 		/**
 		 * For possible values of dwFileAttributes and their descriptions,
@@ -314,7 +312,6 @@ public class Win32Handler extends NativeHandler {
 	private static final Instant WINDOWS_REFERENCE_DATE = LocalDateTime.of(1601, Month.JANUARY, 1, 0, 0).toInstant(ZoneOffset.UTC);
 
 	// https://learn.microsoft.com/en-us/windows/win32/api/minwinbase/ns-minwinbase-filetime
-	@SuppressWarnings("static-access")
 	private static Instant readFILETIME(MemorySegment struct) {
 		int low = FILETIME.dwLowDateTime(struct);
 		int high = FILETIME.dwHighDateTime(struct);
