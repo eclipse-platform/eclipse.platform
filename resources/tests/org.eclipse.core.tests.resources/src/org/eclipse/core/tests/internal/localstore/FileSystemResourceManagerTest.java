@@ -33,7 +33,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.InputStream;
+import java.lang.reflect.Proxy;
 import java.net.URI;
+import java.nio.file.Path;
 import org.eclipse.core.filesystem.IFileInfo;
 import org.eclipse.core.filesystem.IFileStore;
 import org.eclipse.core.internal.localstore.FileSystemResourceManager;
@@ -41,6 +43,7 @@ import org.eclipse.core.internal.resources.File;
 import org.eclipse.core.internal.resources.ICoreConstants;
 import org.eclipse.core.internal.resources.Project;
 import org.eclipse.core.internal.resources.Resource;
+import org.eclipse.core.internal.resources.ResourceInfo;
 import org.eclipse.core.internal.resources.Workspace;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IFolder;
@@ -61,6 +64,7 @@ import org.eclipse.core.tests.resources.util.WorkspaceResetExtension;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 
 @ExtendWith(WorkspaceResetExtension.class)
 public class FileSystemResourceManagerTest implements ICoreConstants {
@@ -99,6 +103,58 @@ public class FileSystemResourceManagerTest implements ICoreConstants {
 		Bug440110FileSystem.clearFetchedFileTree();
 		folder.refreshLocal(IResource.DEPTH_INFINITE, null);
 		assertTrue(Bug440110FileSystem.hasFetchedFileTree());
+	}
+
+	/**
+	 * A custom location set by another thread while the inherited location is
+	 * computed must not be overwritten by the inherited one.
+	 */
+	@Test
+	public void testCustomLocationSetWhileInheritedLocationIsComputed(@TempDir Path tempDir) throws Exception {
+		IPath customLocation = IPath.fromPath(tempDir.toRealPath());
+		ResourceInfo info = ((Resource) project).getResourceInfo(false, false);
+		getLocalManager().setLocation(project, info, null);
+		// getParent() is called after the missing root was read and before the inherited
+		// one is stored
+		IProject reader = (IProject) Proxy.newProxyInstance(getClass().getClassLoader(),
+				new Class<?>[] { IProject.class }, (_, method, args) -> {
+					if (method.getName().equals("getParent")) {
+						getLocalManager().setLocation(project, info, customLocation.toFile().toURI());
+					}
+					return method.invoke(project, args);
+				});
+		try {
+			assertEquals(customLocation, getLocalManager().locationFor(reader));
+			assertEquals(customLocation, project.getLocation());
+		} finally {
+			getLocalManager().setLocation(project, info, null);
+		}
+	}
+
+	/**
+	 * Setting the location of a link which had inherited the location of its
+	 * project must not reset the project to the default location.
+	 */
+	@Test
+	public void testCustomLocationKeptIfLinkInheritedIt(@TempDir Path tempDir) throws Exception {
+		IPath tempPath = IPath.fromPath(tempDir.toRealPath());
+		IPath customLocation = tempPath.append("custom");
+		IPath linkLocation = tempPath.append("link");
+		IProject customProject = getWorkspace().getRoot().getProject(createUniqueString());
+		IProjectDescription description = getWorkspace().newProjectDescription(customProject.getName());
+		description.setLocation(customLocation);
+		customProject.create(description, null);
+		customProject.open(null);
+		IFolder folder = customProject.getFolder("folder");
+		folder.create(true, true, null);
+
+		// make the folder inherit the location of the project
+		assertEquals(customLocation.append("folder"), folder.getLocation());
+		getLocalManager().setLocation(folder, ((Resource) folder).getResourceInfo(false, false),
+				linkLocation.toFile().toURI());
+
+		assertEquals(linkLocation, folder.getLocation());
+		assertEquals(customLocation, customProject.getLocation());
 	}
 
 	@Test

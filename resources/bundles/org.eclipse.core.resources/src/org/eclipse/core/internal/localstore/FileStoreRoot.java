@@ -39,7 +39,7 @@ public class FileStoreRoot {
 	 * When a root is changed, the old root object is marked invalid
 	 * so that other resources with a cache of the root will know they need to update.
 	 */
-	private boolean isValid = true;
+	private volatile boolean isValid = true;
 	/**
 	 * If this root represents a resource in the local file system, this path
 	 * represents the root location.  This value is null if the root represents

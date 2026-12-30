@@ -48,6 +48,7 @@ import org.eclipse.core.internal.resources.ModelObjectWriter;
 import org.eclipse.core.internal.resources.Project;
 import org.eclipse.core.internal.resources.ProjectDescription;
 import org.eclipse.core.internal.resources.ProjectDescriptionReader;
+import org.eclipse.core.internal.resources.ProjectInfo;
 import org.eclipse.core.internal.resources.Resource;
 import org.eclipse.core.internal.resources.ResourceException;
 import org.eclipse.core.internal.resources.ResourceInfo;
@@ -647,11 +648,11 @@ public class FileSystemResourceManager implements ICoreConstants, IManager {
 	 */
 	private FileStoreRoot getStoreRoot(IResource target) {
 		ResourceInfo info = workspace.getResourceInfo(target.getFullPath(), true, false);
-		FileStoreRoot root;
+		FileStoreRoot cachedRoot = null;
 		if (info != null) {
-			root = info.getFileStoreRoot();
-			if (root != null && root.isValid()) {
-				return root;
+			cachedRoot = info.getFileStoreRoot();
+			if (cachedRoot != null && cachedRoot.isValid()) {
+				return cachedRoot;
 			}
 			if (info.isSet(ICoreConstants.M_VIRTUAL)) {
 				ProjectDescription description = ((Project) target.getProject()).internalGetDescription();
@@ -682,9 +683,16 @@ public class FileSystemResourceManager implements ICoreConstants, IManager {
 			setLocation(rootResource, info, URIUtil.toURI(rootResource.getLocation()));
 			return info.getFileStoreRoot();
 		}
-		root = getStoreRoot(parent);
-		if (info != null) {
-			info.setFileStoreRoot(root);
+		// the root of a project can be invalidated by a link which inherited it, so
+		// restore a custom location instead of falling back to the default one
+		ProjectDescription projectDescription = info instanceof ProjectInfo projectInfo ? projectInfo.getDescription() : null;
+		URI customLocation = projectDescription != null ? projectDescription.getLocationURI() : null;
+		FileStoreRoot root = customLocation != null
+				? new FileStoreRoot(FileUtil.realURI(customLocation), target.getFullPath())
+				: getStoreRoot(parent);
+		if (info != null && !info.replaceFileStoreRoot(cachedRoot, root)) {
+			// another thread set the root meanwhile, possibly to a custom location
+			return getStoreRoot(target);
 		}
 		return root;
 	}
@@ -1212,13 +1220,9 @@ public class FileSystemResourceManager implements ICoreConstants, IManager {
 	}
 
 	public void setNormalizedLocation(IResource target, ResourceInfo info, URI location) {
-		FileStoreRoot oldRoot = info.getFileStoreRoot();
-		if (location != null) {
-			info.setFileStoreRoot(new FileStoreRoot(location, target.getFullPath()));
-		} else {
-			//project is in default location so clear the store root
-			info.setFileStoreRoot(null);
-		}
+		//if the project is in default location clear the store root
+		FileStoreRoot newRoot = location != null ? new FileStoreRoot(location, target.getFullPath()) : null;
+		FileStoreRoot oldRoot = info.setFileStoreRoot(newRoot);
 		if (oldRoot != null) {
 			oldRoot.setValid(false);
 		}
