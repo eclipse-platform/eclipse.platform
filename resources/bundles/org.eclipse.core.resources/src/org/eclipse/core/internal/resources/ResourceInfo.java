@@ -46,7 +46,8 @@ public class ResourceInfo implements IElementTreeData, ICoreConstants, IStringPo
 	/**
 	 * The file system root that this resource is stored in
 	 */
-	protected FileStoreRoot fileStoreRoot;
+	// thread safety: (Concurrency004)
+	protected volatile FileStoreRoot fileStoreRoot;
 
 	/** Set of flags which reflect various states of the info (used, derived, ...). */
 	protected int flags;
@@ -363,8 +364,26 @@ public class ResourceInfo implements IElementTreeData, ICoreConstants, IStringPo
 		flags = temp;
 	}
 
-	public void setFileStoreRoot(FileStoreRoot fileStoreRoot) {
+	/**
+	 * Sets the file store root and returns the previous one.
+	 */
+	public synchronized FileStoreRoot setFileStoreRoot(FileStoreRoot fileStoreRoot) {
+		FileStoreRoot oldRoot = this.fileStoreRoot;
 		this.fileStoreRoot = fileStoreRoot;
+		return oldRoot;
+	}
+
+	/**
+	 * Sets the file store root only if the current one is still the expected one.
+	 *
+	 * @return whether the file store root was set
+	 */
+	public synchronized boolean replaceFileStoreRoot(FileStoreRoot expected, FileStoreRoot newRoot) {
+		if (fileStoreRoot != expected) {
+			return false;
+		}
+		fileStoreRoot = newRoot;
+		return true;
 	}
 
 	/**
