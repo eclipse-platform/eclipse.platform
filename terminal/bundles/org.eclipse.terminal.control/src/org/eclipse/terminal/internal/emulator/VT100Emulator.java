@@ -44,6 +44,7 @@ import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.Locale;
 import java.util.function.IntConsumer;
 
 import org.eclipse.core.runtime.Platform;
@@ -55,6 +56,7 @@ import org.eclipse.terminal.connector.Logger;
 import org.eclipse.terminal.control.TerminalTitleRequestor;
 import org.eclipse.terminal.internal.control.impl.ITerminalControlForText;
 import org.eclipse.terminal.model.ITerminalTextData;
+import org.eclipse.terminal.model.TerminalColor;
 import org.eclipse.terminal.model.TerminalStyle;
 
 /**
@@ -629,7 +631,7 @@ public class VT100Emulator implements ControlListener {
 				// BEL or ST (ESC \\) ends it; the other controls in it are dropped
 				if (character == '\u0007') {
 					ansiState = ANSISTATE_INITIAL;
-					processAnsiOsCommand();
+					processAnsiOsCommand("\u0007"); //$NON-NLS-1$
 				} else if (character == '\u001b') {
 					ansiState = ANSISTATE_EXPECTING_OS_COMMAND_END;
 				} else if (!isControl(character)) {
@@ -640,7 +642,7 @@ public class VT100Emulator implements ControlListener {
 			case ANSISTATE_EXPECTING_OS_COMMAND_END:
 				if (character == '\\') {
 					ansiState = ANSISTATE_INITIAL;
-					processAnsiOsCommand();
+					processAnsiOsCommand("\u001b\\"); //$NON-NLS-1$
 				} else {
 					// not an ST: the command is dropped, and the ESC starts a new sequence,
 					// as in the strings that are ignored
@@ -871,15 +873,45 @@ public class VT100Emulator implements ControlListener {
 
 	/**
 	 * This method is called when we have parsed an OS Command escape sequence.
-	 * The only one we support is "\e]0;...\u0007", which sets the terminal
-	 * title.
+	 * We support "\e]0;...\u0007", which sets the terminal title, and
+	 * "\e]10;?\u0007" and "\e]11;?\u0007", which ask for the text and the
+	 * background colour.
+	 *
+	 * @param terminator what ended the sequence, which a reply ends with too
 	 */
-	private void processAnsiOsCommand() {
+	private void processAnsiOsCommand(String terminator) {
+		if (ansiOsCommand.indexOf("10;") == 0 || ansiOsCommand.indexOf("11;") == 0) { //$NON-NLS-1$ //$NON-NLS-2$
+			reportColors(terminator);
+			return;
+		}
 		if (ansiOsCommand.length() < 2 || ansiOsCommand.charAt(0) != '0' || ansiOsCommand.charAt(1) != ';') {
 			Logger.log("Ignoring unsupported ANSI OSC sequence: '" + ansiOsCommand + "'"); //$NON-NLS-1$ //$NON-NLS-2$
 			return;
 		}
 		terminal.setTerminalTitle(ansiOsCommand.substring(2), TerminalTitleRequestor.ANSI);
+	}
+
+	/**
+	 * Answers a program that asks for the colour of the text (OSC 10) or of the
+	 * background (OSC 11), by which it can tell a light terminal from a dark one.
+	 * As in xterm, each further parameter is about the next colour, so
+	 * "10;?;?" asks for both. Setting a colour is not supported.
+	 */
+	private void reportColors(String terminator) {
+		String[] parameters = ansiOsCommand.toString().split(";", -1); //$NON-NLS-1$
+		int number = Integer.parseInt(parameters[0]);
+		for (int i = 1; i < parameters.length && number <= 11; i++, number++) {
+			if (!"?".equals(parameters[i])) { //$NON-NLS-1$
+				Logger.log("Ignoring unsupported ANSI OSC sequence: '" + ansiOsCommand + "'"); //$NON-NLS-1$ //$NON-NLS-2$
+				continue;
+			}
+			RGB rgb = terminal.getReportedColor(number == 10 ? TerminalColor.FOREGROUND : TerminalColor.BACKGROUND);
+			if (rgb != null) {
+				// 16 bits a channel, as xterm: 0xff is 0xffff
+				sendReply(String.format(Locale.ROOT, "\u001b]%d;rgb:%04x/%04x/%04x%s", number, rgb.red * 0x101, //$NON-NLS-1$
+						rgb.green * 0x101, rgb.blue * 0x101, terminator));
+			}
+		}
 	}
 
 	/**

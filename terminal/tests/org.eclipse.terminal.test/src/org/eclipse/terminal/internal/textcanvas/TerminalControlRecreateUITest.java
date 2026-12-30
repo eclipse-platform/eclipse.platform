@@ -133,6 +133,25 @@ public class TerminalControlRecreateUITest {
 	}
 
 	@Test
+	public void theReportedColorsAreTheOnesOnTheScreen() {
+		RGB foreground = terminal.getReportedColor(TerminalColor.FOREGROUND);
+		assertEquals(BACKGROUND, terminal.getReportedColor(TerminalColor.BACKGROUND));
+		terminal.setInvertedColors(true);
+		assertEquals(foreground, terminal.getReportedColor(TerminalColor.BACKGROUND));
+		assertEquals(BACKGROUND, terminal.getReportedColor(TerminalColor.FOREGROUND));
+		recreateInNewParent();
+		assertEquals(foreground, terminal.getReportedColor(TerminalColor.BACKGROUND));
+	}
+
+	@Test
+	public void theDefaultColorsAreReportedWithoutPreferences() {
+		terminal.disposeTerminal();
+		terminal = new VT100TerminalControl(listener, new Composite(shell, 0), new ITerminalConnector[0]);
+		assertEquals(((TextCanvas) terminal.getControl()).getCellRenderer().getDefaultBackgroundColor().getRGB(),
+				terminal.getReportedColor(TerminalColor.BACKGROUND));
+	}
+
+	@Test
 	public void recreatedWithoutPreferencesKeepsTheInvertedColors() {
 		// a control made without a preference store, as TerminalViewControlFactory's default makes it
 		terminal.disposeTerminal();

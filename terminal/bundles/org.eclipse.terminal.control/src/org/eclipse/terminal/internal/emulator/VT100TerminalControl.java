@@ -181,6 +181,9 @@ public class VT100TerminalControl implements ITerminalControlForText, ITerminalC
 	private final IPropertyChangeListener fFontListener = this::updateFont;
 	// set by the reader job, read by the display thread when pasting
 	private volatile boolean fBracketedPaste;
+	// set by the display thread, read by the reader job when a program asks for a colour
+	private volatile Map<TerminalColor, Color> fColors = Map.of();
+	private volatile boolean fInverted;
 	// asked for by the program (DECTCEM); kept on the control, as the canvas is new after a move.
 	// Written with the model it is copied to under fCursorLock, so a model made during a move
 	// cannot miss a hide or show that the reader job makes meanwhile
@@ -827,6 +830,8 @@ public class VT100TerminalControl implements ITerminalControlForText, ITerminalC
 			if (fPreferenceStore != null) {
 				updatePreferences(null);
 				fPreferenceStore.addPropertyChangeListener(fPreferenceListener);
+			} else {
+				onTerminalColorsChanged(); // the defaults, which a program can ask for
 			}
 		} else {
 			// moved: the new canvas needs the colors and the font (the defaults without a
@@ -875,6 +880,7 @@ public class VT100TerminalControl implements ITerminalControlForText, ITerminalC
 			}
 			map.put(terminalColor, new Color(rgb));
 		}
+		fColors = map;
 		fCtlText.updateColors(map);
 	}
 
@@ -1578,6 +1584,13 @@ public class VT100TerminalControl implements ITerminalControlForText, ITerminalC
 	@Override
 	public void setInvertedColors(boolean invert) {
 		fCtlText.setInvertedColors(invert);
+		fInverted = invert;
+	}
+
+	@Override
+	public RGB getReportedColor(TerminalColor color) {
+		Color shown = fColors.get(color.convertColor(fInverted, false));
+		return shown != null ? shown.getRGB() : null;
 	}
 
 	@Override

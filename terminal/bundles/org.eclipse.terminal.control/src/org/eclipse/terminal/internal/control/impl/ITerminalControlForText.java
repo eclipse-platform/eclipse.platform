@@ -14,9 +14,11 @@ package org.eclipse.terminal.internal.control.impl;
 
 import java.io.OutputStream;
 
+import org.eclipse.swt.graphics.RGB;
 import org.eclipse.terminal.connector.ITerminalConnector;
 import org.eclipse.terminal.connector.TerminalState;
 import org.eclipse.terminal.control.TerminalTitleRequestor;
+import org.eclipse.terminal.model.TerminalColor;
 
 /**
  * need a better name!
@@ -87,6 +89,18 @@ public interface ITerminalControlForText {
 	 * @param enable whether to use it
 	 */
 	default void enableSgrMouseEncoding(boolean enable) {
+	}
+
+	/**
+	 * The colour a program is told when it asks for one (OSC 10 and 11), as it is
+	 * on the screen now, inverted colours included. Called on the thread that reads
+	 * from the program.
+	 *
+	 * @param color {@link TerminalColor#FOREGROUND} or {@link TerminalColor#BACKGROUND}
+	 * @return the colour, or null when it is not known, which leaves the question unanswered
+	 */
+	default RGB getReportedColor(TerminalColor color) {
+		return null;
 	}
 
 }

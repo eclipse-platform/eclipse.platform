@@ -14,12 +14,16 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 
+import org.eclipse.swt.graphics.RGB;
 import org.eclipse.terminal.connector.ITerminalConnector;
 import org.eclipse.terminal.connector.TerminalState;
 import org.eclipse.terminal.control.TerminalTitleRequestor;
 import org.eclipse.terminal.internal.control.impl.ITerminalControlForText;
+import org.eclipse.terminal.model.TerminalColor;
 
 public class MockTerminalControlForText implements ITerminalControlForText {
 	private List<String> allTitles = new ArrayList<>();
@@ -115,6 +119,17 @@ public class MockTerminalControlForText implements ITerminalControlForText {
 
 	public boolean isSgrMouseEncoding() {
 		return sgrMouse;
+	}
+
+	private final Map<TerminalColor, RGB> reportedColors = new EnumMap<>(TerminalColor.class);
+
+	public void setReportedColor(TerminalColor color, RGB rgb) {
+		reportedColors.put(color, rgb);
+	}
+
+	@Override
+	public RGB getReportedColor(TerminalColor color) {
+		return reportedColors.get(color);
 	}
 
 	private boolean applicationCursorKeys;
