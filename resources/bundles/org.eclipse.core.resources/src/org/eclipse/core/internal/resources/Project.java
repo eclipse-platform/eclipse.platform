@@ -1085,7 +1085,7 @@ public class Project extends Container implements IProject {
 				message = Messages.resources_moveProblem;
 				MultiStatus status = new MultiStatus(ResourcesPlugin.PI_RESOURCES, IStatus.ERROR, message, null);
 				WorkManager workManager = workspace.getWorkManager();
-				ResourceTree tree = new ResourceTree(getLocalManager(), workManager.getLock(), status, updateFlags);
+				ResourceTree tree = new ResourceTree(workspace, getLocalManager(), workManager.getLock(), status, updateFlags);
 				IMoveDeleteHook hook = workspace.getMoveDeleteHook();
 				workspace.broadcastEvent(LifecycleEvent.newEvent(LifecycleEvent.PRE_PROJECT_MOVE, this, destination, updateFlags));
 				int depth = 0;
@@ -1096,6 +1096,8 @@ public class Project extends Container implements IProject {
 					}
 				} finally {
 					workManager.endUnprotected(depth);
+					// other threads may have closed the tree while the lock was released
+					workspace.reopenTreeIfImmutable();
 				}
 				// Invalidate the tree for further use by clients.
 				tree.makeInvalid();

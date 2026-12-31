@@ -1597,6 +1597,9 @@ public class Workspace extends PlatformObject implements IWorkspace, ICoreConsta
 			depthOne = workManager.getPreparedOperationDepth() == 1;
 			if (!(notificationManager.shouldNotify() || depthOne)) {
 				notificationManager.requestNotify();
+				// Other (possibly concurrent, unprotected) operations are still in progress and
+				// expect a mutable tree, so don't leave it closed (same as in the finally below)
+				reopenTreeIfImmutable();
 				return;
 			}
 			// do the following in a try/finally to ensure that the operation tree is nulled at the end
@@ -2300,6 +2303,27 @@ public class Workspace extends PlatformObject implements IWorkspace, ICoreConsta
 		synchronized (this) {
 			tree = tree.newEmptyDelta();
 			return tree;
+		}
+	}
+
+	/**
+	 * Makes sure the workspace tree is open for modifications.
+	 * <p>
+	 * Must only be called by a thread that owns the workspace lock and is inside
+	 * an operation that has been started via {@link #beginOperation(boolean)
+	 * beginOperation(true)}. This is required after the workspace lock was
+	 * temporarily released (see {@link WorkManager#beginUnprotected()}): other
+	 * threads may have acquired the lock in the meantime and left the tree
+	 * immutable (e.g. by nested operations, resource delta computation or build
+	 * state recording), which would cause an "Illegal attempt to modify an
+	 * immutable tree" error on the next tree modification.
+	 * </p>
+	 */
+	void reopenTreeIfImmutable() {
+		synchronized (this) {
+			if (tree.isImmutable()) {
+				newWorkingTree();
+			}
 		}
 	}
 

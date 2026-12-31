@@ -821,13 +821,15 @@ public abstract class Resource extends PlatformObject implements IResource, ICor
 			message = Messages.resources_deleteProblem;
 			MultiStatus status = new MultiStatus(ResourcesPlugin.PI_RESOURCES, IResourceStatus.FAILED_DELETE_LOCAL, message, null);
 			WorkManager workManager = workspace.getWorkManager();
-			ResourceTree tree = new ResourceTree(workspace.getFileSystemManager(), workManager.getLock(), status, updateFlags);
+			ResourceTree tree = new ResourceTree(workspace, workspace.getFileSystemManager(), workManager.getLock(), status, updateFlags);
 			int depth = 0;
 			try {
 				depth = workManager.beginUnprotected();
 				unprotectedDelete(tree, updateFlags, progress.split(50));
 			} finally {
 				workManager.endUnprotected(depth);
+				// other threads may have closed the tree while the lock was released
+				workspace.reopenTreeIfImmutable();
 			}
 			if (getType() == ROOT) {
 				// Need to clear out the root info.
@@ -1644,7 +1646,7 @@ public abstract class Resource extends PlatformObject implements IResource, ICor
 			message = Messages.resources_moveProblem;
 			MultiStatus status = new MultiStatus(ResourcesPlugin.PI_RESOURCES, IStatus.ERROR, message, null);
 			WorkManager workManager = workspace.getWorkManager();
-			ResourceTree tree = new ResourceTree(workspace.getFileSystemManager(), workManager.getLock(), status, updateFlags);
+			ResourceTree tree = new ResourceTree(workspace, workspace.getFileSystemManager(), workManager.getLock(), status, updateFlags);
 			boolean success = false;
 			int depth = 0;
 			try {
@@ -1652,6 +1654,8 @@ public abstract class Resource extends PlatformObject implements IResource, ICor
 				success = unprotectedMove(tree, destResource, updateFlags, progress.split(50));
 			} finally {
 				workManager.endUnprotected(depth);
+				// other threads may have closed the tree while the lock was released
+				workspace.reopenTreeIfImmutable();
 			}
 			// Invalidate the tree for further use by clients.
 			tree.makeInvalid();
