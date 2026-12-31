@@ -17,6 +17,7 @@ import org.eclipse.swt.widgets.Display;
 import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.api.extension.InvocationInterceptor;
 import org.junit.jupiter.api.extension.ReflectiveInvocationContext;
+import org.junit.jupiter.api.function.Executable;
 
 /**
  * Runs the test in a separate thread and spins readAndDisplay in the UI thread.
@@ -27,8 +28,16 @@ class RunInSeparateThreadExtension implements InvocationInterceptor {
 	@Override
 	public void interceptTestMethod(Invocation<Void> invocation, ReflectiveInvocationContext<Method> invocationContext,
 			ExtensionContext extensionContext) throws Throwable {
+		runInSeparateThread(invocation::proceed);
+	}
+
+	/**
+	 * Runs the given test in a separate thread, while this thread handles the events
+	 * of the display.
+	 */
+	static void runInSeparateThread(Executable test) throws Throwable {
 		final Display display = Display.getCurrent();
-		CompletableFuture<Result> future = evaluateAsync(invocation);
+		CompletableFuture<Result> future = evaluateAsync(test);
 		future.thenRun(display::wake);
 		while (!future.isDone()) {
 			doReadAndDispatch(display);
@@ -39,10 +48,10 @@ class RunInSeparateThreadExtension implements InvocationInterceptor {
 		}
 	}
 
-	private static CompletableFuture<Result> evaluateAsync(final Invocation<Void> statement) {
+	private static CompletableFuture<Result> evaluateAsync(final Executable statement) {
 		return CompletableFuture.supplyAsync(() -> {
 			try {
-				statement.proceed();
+				statement.execute();
 				return new Result(null);
 			} catch (Throwable exception) {
 				return new Result(exception);
