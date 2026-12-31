@@ -10,8 +10,6 @@
  *******************************************************************************/
 package org.eclipse.ant.tests.ui.testplugin;
 
-import java.util.concurrent.atomic.AtomicInteger;
-
 import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.api.extension.TestExecutionExceptionHandler;
 
@@ -21,35 +19,27 @@ import org.junit.jupiter.api.extension.TestExecutionExceptionHandler;
  */
 class TestAgainExtension implements TestExecutionExceptionHandler {
 
-	private static final int RETRY_COUNT = 5;
-
-	private final AtomicInteger counter = new AtomicInteger(1);
-
-	public TestAgainExtension() {
-	}
+	private static final int MAX_ATTEMPTS = 5;
 
 	@Override
 	public void handleTestExecutionException(ExtensionContext context, Throwable throwable) throws Throwable {
-		printError(context, throwable);
-		context.getTestMethod().ifPresent(method -> {
-			while (counter.incrementAndGet() <= RETRY_COUNT) {
-				try {
-					context.getExecutableInvoker().invoke(method, context.getRequiredTestInstance());
-				} catch (TestAgainException t) {
-					printError(context, throwable);
-					if (counter.get() >= RETRY_COUNT) {
-						throw t;
-					}
+		Throwable failure = throwable;
+		for (int attempt = 1; failure instanceof TestAgainException && attempt < MAX_ATTEMPTS; attempt++) {
+			System.out.println(String.format("%s failed attempt %s. Re-testing.", context.getDisplayName(), attempt)); //$NON-NLS-1$
+			failure.printStackTrace();
+			try {
+				// Builds need the UI thread for their console, so the test must not block it
+				RunInSeparateThreadExtension.runInSeparateThread(() -> context.getExecutableInvoker()
+						.invoke(context.getRequiredTestMethod(), context.getRequiredTestInstance()));
+				return;
+			} catch (Throwable e) {
+				if (e != throwable) {
+					e.addSuppressed(throwable);
 				}
+				failure = e;
 			}
-		});
-	}
-
-	private void printError(ExtensionContext context, Throwable e) {
-		String errorMessage = String.format("%s failed attempt %s. Re-testing.", //$NON-NLS-1$
-				context.getDisplayName(), counter.get());
-		System.out.println(errorMessage);
-		e.printStackTrace();
+		}
+		throw failure;
 	}
 
 }
