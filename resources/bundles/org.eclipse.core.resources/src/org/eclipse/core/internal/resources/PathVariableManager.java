@@ -260,7 +260,9 @@ public class PathVariableManager implements IPathVariableManager, IManager {
 	 */
 	@Override
 	public void setValue(String varName, IPath newValue) throws CoreException {
-		checkIsValidName(varName);
+		if (newValue != null) {
+			checkIsValidName(varName);
+		}
 		//convert path value to canonical form
 		if (newValue != null && newValue.isAbsolute()) {
 			newValue = FileUtil.canonicalPath(newValue);

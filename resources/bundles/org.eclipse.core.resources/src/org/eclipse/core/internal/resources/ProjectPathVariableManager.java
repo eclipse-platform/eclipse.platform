@@ -357,7 +357,9 @@ public class ProjectPathVariableManager implements IPathVariableManager, IManage
 	 */
 	@Override
 	public void setURIValue(String varName, URI newValue) throws CoreException {
-		checkIsValidName(varName);
+		if (newValue != null) {
+			checkIsValidName(varName);
+		}
 		checkIsValidValue(newValue);
 		// read previous value and set new value atomically in order to generate
 		// the right event
