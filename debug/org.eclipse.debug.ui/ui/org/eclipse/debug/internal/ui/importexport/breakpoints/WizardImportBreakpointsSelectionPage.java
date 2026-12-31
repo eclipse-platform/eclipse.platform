@@ -126,8 +126,7 @@ public class WizardImportBreakpointsSelectionPage extends WizardPage implements 
 			for (IBreakpoint importedBreakpoint : importedBreakpoints) {
 				breakpointManager.addBreakpoint(importedBreakpoint, new ModelDelta(null, IModelDelta.ADDED));
 			}
-			currentTView.getViewer().setInput(breakpointManager);
-			currentTView.getViewer().refresh();
+			currentTView.setInput(breakpointManager);
 		});
 	}
 
@@ -151,11 +150,7 @@ public class WizardImportBreakpointsSelectionPage extends WizardPage implements 
 	 * Handles the select all button pressed
 	 */
 	private void handleSelectAllPressed() {
-		BreakpointsViewer viewer = fTView.getViewer();
-		viewer.getTree().selectAll();
-		viewer.setCheckedElements(viewer.getStructuredSelection().toArray());
-		viewer.setGrayedElements();
-		viewer.getTree().deselectAll();
+		fTView.selectAll();
 		setErrorMessage(null);
 		setPageComplete(true);
 	}
@@ -164,9 +159,7 @@ public class WizardImportBreakpointsSelectionPage extends WizardPage implements 
 	 * Handles the de-select all button pressed
 	 */
 	private void handleDeselectAllPressed() {
-		BreakpointsViewer viewer = fTView.getViewer();
-		viewer.setCheckedElements(new Object[] {});
-		viewer.setGrayedElements();
+		fTView.deselectAll();
 		setErrorMessage(ImportExportMessages.WizardImportBreakpointsSelectionPage_1);
 		setPageComplete(false);
 	}
