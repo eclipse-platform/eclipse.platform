@@ -24,8 +24,10 @@ import java.util.Map;
 import java.util.StringJoiner;
 
 import org.eclipse.swt.SWT;
+import org.eclipse.swt.graphics.RGB;
 import org.eclipse.terminal.connector.Logger;
 import org.eclipse.terminal.model.ITerminalTextData;
+import org.eclipse.terminal.model.TerminalColor;
 import org.eclipse.terminal.model.TerminalStyle;
 import org.eclipse.terminal.model.TerminalTextDataFactory;
 import org.junit.jupiter.api.AfterAll;
@@ -465,6 +467,33 @@ public class VT100EmulatorTest {
 		// DA1: a VT100 with advanced video, as xterm in VT100 mode; DA2: type 0, version 0
 		run("\033[c\033[0c\033[>c\033[>0c\033[1c");
 		assertEquals("\033[?1;2c\033[?1;2c\033[>0;0;0c\033[>0;0;0c", control.takeOutput());
+	}
+
+	@Test
+	public void testColorQueries() {
+		control.setReportedColor(TerminalColor.FOREGROUND, new RGB(0, 1, 0x80));
+		control.setReportedColor(TerminalColor.BACKGROUND, new RGB(255, 255, 255));
+		String text = "\033]10;rgb:0000/0101/8080";
+		String background = "\033]11;rgb:ffff/ffff/ffff";
+		// the reply ends as the question did
+		run("a\033]11;?\007b");
+		assertEquals(background + "\007", control.takeOutput());
+		run("\033]10;?\033\\c");
+		assertEquals(text + "\033\\", control.takeOutput());
+		// each further parameter is about the next colour; the cursor's (12) is not known
+		run("\033]10;?;?;?\007");
+		assertEquals(text + "\007" + background + "\007", control.takeOutput());
+		// setting a colour is not supported, and neither are the other colours
+		run("\033]11;#000000\007\033]12;?\007\033]11\007\033]110;?\007d");
+		assertEquals("", control.takeOutput());
+		assertTextEquals("abcd");
+		assertEquals(List.of(), control.getAllTitles());
+	}
+
+	@Test
+	public void testColorQueryIsUnansweredWhileTheColorIsUnknown() {
+		run("\033]10;?\007\033]11;?\007");
+		assertEquals("", control.takeOutput());
 	}
 
 	@Test
