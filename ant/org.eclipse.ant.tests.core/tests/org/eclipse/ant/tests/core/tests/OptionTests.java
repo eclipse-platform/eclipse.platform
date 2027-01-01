@@ -310,15 +310,29 @@ public class OptionTests extends AbstractAntTest {
 	}
 
 	/**
+	 * Tests specifying an empty target name at the command line. It must not select
+	 * Ant's implicit target, whose name is empty.
+	 */
+	@Test
+	public void testSpecifyEmptyTargetAsArg() throws CoreException {
+		run("TestForEcho.xml", new String[] { "" }, false); //$NON-NLS-1$ //$NON-NLS-2$
+		assertThat(AntTestChecker.getDefault().getLoggedMessage(1)).as("Should be an unknown target message") //$NON-NLS-1$
+				.contains("Unknown target"); //$NON-NLS-1$
+		assertThat(AntTestChecker.getDefault().getLoggedMessage(0)).as("Should be a no known target message") //$NON-NLS-1$
+				.contains("No known target specified."); //$NON-NLS-1$
+		assertEquals(0, AntTestChecker.getDefault().getTargetsStartedCount(), "Should not have run any targets"); //$NON-NLS-1$
+	}
+
+	/**
 	 * Tests specifying both a non-existent target and an existent target in the
 	 * command line
 	 */
 	@Test
 	public void testSpecifyBothBadAndGoodTargetsAsArg() throws CoreException {
 		run("TestForEcho.xml", new String[] { "echo2", "Test for Echo" }, false); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-		assertThat(AntTestChecker.getDefault().getLoggedMessage(5)).as("Should be an unknown target message") //$NON-NLS-1$
+		assertThat(AntTestChecker.getDefault().getLoggedMessage(4)).as("Should be an unknown target message") //$NON-NLS-1$
 				.contains("Unknown target"); //$NON-NLS-1$
-		assertThat(AntTestChecker.getDefault().getLoggedMessage(5)).as("Should be an unknown target message") //$NON-NLS-1$
+		assertThat(AntTestChecker.getDefault().getLoggedMessage(4)).as("Should be an unknown target message") //$NON-NLS-1$
 				.contains("echo2"); //$NON-NLS-1$
 		assertEquals(5, AntTestChecker.getDefault().getTargetsStartedCount(),
 				"Should have run the Test for Echo target"); //$NON-NLS-1$
