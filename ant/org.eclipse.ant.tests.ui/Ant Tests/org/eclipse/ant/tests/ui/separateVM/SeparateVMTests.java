@@ -46,8 +46,13 @@ import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IResource;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.Platform;
+import org.eclipse.debug.core.DebugEvent;
+import org.eclipse.debug.core.DebugPlugin;
+import org.eclipse.debug.core.IDebugEventSetListener;
 import org.eclipse.debug.core.ILaunchConfiguration;
 import org.eclipse.debug.core.ILaunchConfigurationWorkingCopy;
+import org.eclipse.debug.core.IStreamListener;
+import org.eclipse.debug.core.model.IProcess;
 import org.eclipse.jdt.launching.IJavaLaunchConfigurationConstants;
 import org.eclipse.jface.text.BadLocationException;
 import org.eclipse.jface.text.IDocument;
@@ -104,6 +109,38 @@ public class SeparateVMTests {
 		assertLines(6);
 		assertTrue(ConsoleLineTracker.getMessage(4).startsWith("Total time:"), //$NON-NLS-1$
 				"Incorrect last message. Should start with Total time:. Message: " + ConsoleLineTracker.getMessage(4)); //$NON-NLS-1$
+	}
+
+	/**
+	 * Tests that no output is lost if the separate VM exits before all of its output
+	 * is read. A slow listener makes sure that reading lags behind.
+	 */
+	@Test
+	public void testAllOutputIsRead() throws CoreException {
+		IStreamListener slowListener = (_, _) -> {
+			try {
+				Thread.sleep(200);
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+			}
+		};
+		IDebugEventSetListener addSlowListener = events -> {
+			for (DebugEvent event : events) {
+				if (event.getKind() == DebugEvent.CREATE && event.getSource() instanceof IProcess process) {
+					process.getStreamsProxy().getOutputStreamMonitor().addListener(slowListener);
+				}
+			}
+		};
+		DebugPlugin.getDefault().addDebugEventListener(addSlowListener);
+		try {
+			launch("echoingSepVM"); //$NON-NLS-1$
+		} finally {
+			DebugPlugin.getDefault().removeDebugEventListener(addSlowListener);
+		}
+		ConsoleLineTracker.waitForConsole();
+		List<String> lines = ConsoleLineTracker.getAllMessages();
+		assertEquals(6, lines.size(), () -> "Output is incomplete: " + lines); //$NON-NLS-1$
+		assertTrue(lines.get(4).startsWith("Total time:"), () -> "Output is incomplete: " + lines); //$NON-NLS-1$ //$NON-NLS-2$
 	}
 
 	/**

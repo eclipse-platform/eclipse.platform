@@ -16,6 +16,7 @@ package org.eclipse.ant.internal.launching;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.eclipse.ant.internal.launching.launchConfigurations.RemoteAntBuildListener;
 import org.eclipse.debug.core.ILaunchConfiguration;
 import org.eclipse.debug.core.Launch;
 import org.eclipse.debug.core.model.ISourceLocator;
@@ -25,10 +26,25 @@ import org.eclipse.debug.core.model.ISourceLocator;
  */
 public class AntLaunch extends Launch {
 	List<LinkDescriptor> linkDescriptors;
+	private volatile RemoteAntBuildListener outputListener;
 
 	public AntLaunch(ILaunchConfiguration launchConfiguration, String mode, ISourceLocator locator) {
 		super(launchConfiguration, mode, locator);
 		linkDescriptors = new ArrayList<>();
+	}
+
+	/**
+	 * Sets the listener that receives the output of an Ant build in a separate JRE.
+	 */
+	public void setOutputListener(RemoteAntBuildListener listener) {
+		outputListener = listener;
+	}
+
+	/**
+	 * Returns the listener that receives the output of an Ant build in a separate JRE, or <code>null</code> if there is none.
+	 */
+	public RemoteAntBuildListener getOutputListener() {
+		return outputListener;
 	}
 
 	public void addLinkDescriptor(String line, String fileName, int lineNumber, int offset, int length) {

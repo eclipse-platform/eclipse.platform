@@ -24,6 +24,8 @@ import java.net.SocketTimeoutException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.StringTokenizer;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.tools.ant.Project;
 import org.eclipse.ant.internal.core.AbstractEclipseBuildLogger;
@@ -51,6 +53,25 @@ public class RemoteAntBuildListener implements ILaunchesListener {
 	}
 
 	/**
+	 * How long to wait for the connection of a process that already exited. It is short, because a process that failed to start never connects.
+	 */
+	private static final long CONNECT_TIMEOUT_MS = 500;
+
+	/**
+	 * How long to wait until the remaining output of a process that already exited is read.
+	 */
+	private static final long READ_TIMEOUT_MS = 10_000;
+
+	/**
+	 * A message that arrived before its process was known.
+	 */
+	private record QueuedMessage(String message, int priority) {
+	}
+
+	private final CountDownLatch fConnected = new CountDownLatch(1);
+	private final CountDownLatch fOutputRead = new CountDownLatch(1);
+
+	/**
 	 * The server socket
 	 */
 	private ServerSocket fServerSocket;
@@ -58,7 +79,7 @@ public class RemoteAntBuildListener implements ILaunchesListener {
 	private BufferedReader fBufferedReader;
 	private IProcess fProcess;
 	private String fProcessId;
-	private List<String> fMessageQueue;
+	private List<QueuedMessage> fMessageQueue;
 	protected ILaunch fLaunch;
 	private String fLastFileName = null;
 	private String fLastTaskName = null;
@@ -89,6 +110,7 @@ public class RemoteAntBuildListener implements ILaunchesListener {
 				int socketTimeout = Platform.getPreferencesService().getInt(AntLaunching.getUniqueIdentifier(), IAntLaunchingPreferenceConstants.ANT_COMMUNICATION_TIMEOUT, 20000, null);
 				fServerSocket.setSoTimeout(socketTimeout);
 				fSocket = fServerSocket.accept();
+				fConnected.countDown();
 				fBufferedReader = new BufferedReader(new InputStreamReader(fSocket.getInputStream(), fEncoding));
 				// See https://bugs.eclipse.org/bugs/show_bug.cgi?id=414516
 				// the launch can be terminated but we haven't been notified yet
@@ -105,6 +127,10 @@ public class RemoteAntBuildListener implements ILaunchesListener {
 			}
 			catch (IOException e) {
 				AntLaunching.log(e);
+			}
+			finally {
+				fConnected.countDown();
+				fOutputRead.countDown();
 			}
 			shutDown();
 		}
@@ -142,8 +168,33 @@ public class RemoteAntBuildListener implements ILaunchesListener {
 	 *            The port number to create the server connection on
 	 */
 	public synchronized void startListening(int eventPort) {
+		if (fLaunch instanceof AntLaunch launch) {
+			launch.setOutputListener(this);
+		}
 		ServerConnection connection = new ServerConnection(eventPort);
 		connection.start();
+	}
+
+	/**
+	 * Waits until all output of the Ant process is read. To be called after the process exited, but before its launch is marked as terminated, because
+	 * reading stops then. The time to wait is limited.
+	 *
+	 * @param process
+	 *            the process that exited. It receives the messages that arrived before it was known.
+	 */
+	public void awaitOutput(IProcess process) {
+		try {
+			if (fConnected.await(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS) && fOutputRead.await(READ_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+				// The reader thread is done, so its state can be used here
+				if (fProcess == null) {
+					fProcess = process;
+				}
+				writeQueuedMessages();
+			}
+		}
+		catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		}
 	}
 
 	protected synchronized void shutDown() {
@@ -357,16 +408,24 @@ public class RemoteAntBuildListener implements ILaunchesListener {
 			if (fMessageQueue == null) {
 				fMessageQueue = new ArrayList<>();
 			}
-			fMessageQueue.add(message);
+			fMessageQueue.add(new QueuedMessage(message, priority));
 			return;
 		}
-		if (fMessageQueue != null) {
-			for (String oldMessage : fMessageQueue) {
-				monitor.append(oldMessage);
-			}
-			fMessageQueue = null;
-		}
+		writeQueuedMessages();
 		monitor.append(message);
+	}
+
+	private void writeQueuedMessages() {
+		if (fMessageQueue == null) {
+			return;
+		}
+		for (QueuedMessage queued : fMessageQueue) {
+			AntStreamMonitor monitor = getMonitor(queued.priority());
+			if (monitor != null) {
+				monitor.append(queued.message());
+			}
+		}
+		fMessageQueue = null;
 	}
 
 	@Override

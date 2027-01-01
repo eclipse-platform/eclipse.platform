@@ -40,6 +40,7 @@ import org.eclipse.ant.tests.ui.externaltools.BuilderCoreUtilsTests;
 import org.eclipse.ant.tests.ui.externaltools.MigrationTests;
 import org.eclipse.ant.tests.ui.separateVM.ProjectHelperDispatchSepVMTests;
 import org.eclipse.ant.tests.ui.separateVM.RemoteArgumentTests;
+import org.eclipse.ant.tests.ui.separateVM.RemoteAntRuntimeProcessTests;
 import org.eclipse.ant.tests.ui.separateVM.RemoteHelpTests;
 import org.eclipse.ant.tests.ui.separateVM.RemoteInputHandlerTests;
 import org.eclipse.ant.tests.ui.separateVM.RemoteListenerTests;
@@ -57,6 +58,7 @@ import org.junit.platform.suite.api.Suite;
 		BuildTests.class, //
 		SeparateVMTests.class, //
 		ProjectHelperDispatchSepVMTests.class, //
+		RemoteAntRuntimeProcessTests.class, //
 		RemoteHelpTests.class, //
 		RemoteArgumentTests.class, //
 		RemoteTargetTests.class, //
