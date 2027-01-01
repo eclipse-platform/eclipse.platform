@@ -45,12 +45,12 @@ import org.apache.tools.ant.Diagnostics;
 import org.apache.tools.ant.Executor;
 import org.apache.tools.ant.Main;
 import org.apache.tools.ant.Project;
-import org.apache.tools.ant.ProjectHelper;
 import org.apache.tools.ant.Target;
 import org.apache.tools.ant.Task;
 import org.apache.tools.ant.TaskAdapter;
 import org.apache.tools.ant.util.FileUtils;
 import org.apache.tools.ant.util.JavaEnvUtils;
+import org.eclipse.ant.internal.common.BuildFileParser;
 import org.eclipse.ant.internal.launching.remote.logger.RemoteAntBuildLogger;
 
 /**
@@ -210,17 +210,7 @@ public class InternalAntRunner {
 	 *            The project to configure
 	 */
 	private void parseBuildFile(Project project) {
-		File buildFile = new File(getBuildFileLocation());
-		if (!buildFile.exists()) {
-			throw new BuildException(MessageFormat.format(RemoteAntMessages.getString("InternalAntRunner.Buildfile__{0}_does_not_exist_!_1"), //$NON-NLS-1$
-					buildFile.getAbsolutePath()));
-		}
-		if (!buildFile.isFile()) {
-			throw new BuildException(MessageFormat.format(RemoteAntMessages.getString("InternalAntRunner.Buildfile__{0}_is_not_a_file_1"), //$NON-NLS-1$
-					buildFile.getAbsolutePath()));
-		}
-
-		ProjectHelper.configureProject(project, buildFile);
+		BuildFileParser.parse(project, getBuildFileLocation());
 	}
 
 	private void printArguments(Project project) {

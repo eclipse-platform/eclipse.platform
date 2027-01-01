@@ -67,14 +67,12 @@ public class PreludeTests extends AbstractAntTest {
 	}
 
 	@Test
-	@Disabled("Fails on master: the prelude runs twice when a target name is in the arguments; see #3115")
 	public void testPreludeRunsOnceWithTargetArg() throws Exception {
 		run("PreludeAppendLine.xml", new String[] { TARGET }); //$NON-NLS-1$
 		assertThat(outputLines()).hasSize(1);
 	}
 
 	@Test
-	@Disabled("Fails on master: the pre-parse does not substitute variables in properties; see #3115")
 	public void testPreludeSeesSubstitutedPropertyWithTargetArg() throws Exception {
 		run("PreludeAppendProperty.xml", new String[] { "-Dp=${eclipse_home}", TARGET }); //$NON-NLS-1$ //$NON-NLS-2$
 		List<String> lines = outputLines();
@@ -83,14 +81,14 @@ public class PreludeTests extends AbstractAntTest {
 	}
 
 	@Test
-	@Disabled("Fails on master: -projecthelp parses in a project without contributed tasks; see #3115")
+	@Disabled("Fails on master: -projecthelp parses in a project without contributed tasks; step 3b of #3115")
 	public void testProjecthelpPreludeContributedTask() throws CoreException {
 		run("PreludeContributedTask.xml", new String[] { "-projecthelp" }); //$NON-NLS-1$ //$NON-NLS-2$
 		assertThat(AntTestChecker.getDefault().getMessages()).anyMatch(message -> message.startsWith(HELP_TEXT));
 	}
 
 	@Test
-	@Disabled("Fails on master: -projecthelp parses without the -D properties; see #3115")
+	@Disabled("Fails on master: -projecthelp parses without the -D properties; step 3b of #3115")
 	public void testProjecthelpPreludeSeesMinusD() throws Exception {
 		run("PreludeAppendProperty.xml", new String[] { "-Dp=x", "-projecthelp" }); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 		assertThat(outputLines()).containsExactly("x"); //$NON-NLS-1$
@@ -103,14 +101,13 @@ public class PreludeTests extends AbstractAntTest {
 	}
 
 	@Test
-	@Disabled("Fails on master: -projecthelp parses in a project without contributed types; see #3115")
+	@Disabled("Fails on master: -projecthelp parses in a project without contributed types; step 3b of #3115")
 	public void testProjecthelpPreludeContributedType() throws CoreException {
 		run("PreludeContributedType.xml", new String[] { "-projecthelp" }); //$NON-NLS-1$ //$NON-NLS-2$
 		assertThat(AntTestChecker.getDefault().getMessages()).anyMatch(message -> message.startsWith(HELP_TEXT));
 	}
 
 	@Test
-	@Disabled("Fails on master: the prelude runs twice with -projecthelp and a target name in the arguments; see #3115")
 	public void testProjecthelpPreludeRunsOnceWithTargetArg() throws Exception {
 		run("PreludeAppendLine.xml", new String[] { "-projecthelp", TARGET }); //$NON-NLS-1$ //$NON-NLS-2$
 		assertThat(outputLines()).hasSize(1);

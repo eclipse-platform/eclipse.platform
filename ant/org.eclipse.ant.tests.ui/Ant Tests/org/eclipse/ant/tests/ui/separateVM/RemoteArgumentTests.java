@@ -18,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.eclipse.ant.tests.ui.testplugin.AntUITestUtil.getBuildFile;
 import static org.eclipse.ant.tests.ui.testplugin.AntUITestUtil.launch;
 
+import java.io.File;
 import java.util.List;
 
 import org.eclipse.ant.tests.ui.testplugin.AntUIBuildTest;
@@ -31,8 +32,8 @@ import org.junit.jupiter.api.Test;
  * {@code org.eclipse.ant.remote} launched in a separate JRE. The test names
  * match the headless {@code OptionTests}.
  * <p>
- * Cases: testUnknownArg, testBuildFileWithNoArg, testBuildFile,
- * testMinusQuiet.
+ * Cases: testUnknownArg, testBuildFileWithNoArg, testBuildFileDoesNotExist,
+ * testBuildFileIsNotAFile, testBuildFile, testMinusQuiet.
  * </p>
  * <p>
  * Skipped cases: none.
@@ -71,6 +72,28 @@ public class RemoteArgumentTests {
 		assertThat(lines.get(2)).isEqualTo("BUILD FAILED"); //$NON-NLS-1$
 		assertThat(lines.get(3)).isEqualTo("You must specify a buildfile when using the -buildfile argument"); //$NON-NLS-1$
 		assertThat(lines.get(5)).startsWith("Total time:"); //$NON-NLS-1$
+	}
+
+	/**
+	 * Tests specifying a -buildfile that does not exist
+	 */
+	@Test
+	public void testBuildFileDoesNotExist() throws CoreException {
+		String missing = new File(getBuildFile("echoing.xml").getParentFile(), "missing.xml").getAbsolutePath(); //$NON-NLS-1$ //$NON-NLS-2$
+		launch("echoingSepVM", "-buildfile \"" + missing + '"'); //$NON-NLS-1$ //$NON-NLS-2$
+		ConsoleLineTracker.waitForConsole();
+		assertThat(ConsoleLineTracker.getAllMessages()).containsSubsequence("BUILD FAILED", "Buildfile: " + missing + " does not exist"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+	}
+
+	/**
+	 * Tests specifying a folder as the -buildfile
+	 */
+	@Test
+	public void testBuildFileIsNotAFile() throws CoreException {
+		String folder = getBuildFile("echoing.xml").getParentFile().getAbsolutePath(); //$NON-NLS-1$
+		launch("echoingSepVM", "-buildfile \"" + folder + '"'); //$NON-NLS-1$ //$NON-NLS-2$
+		ConsoleLineTracker.waitForConsole();
+		assertThat(ConsoleLineTracker.getAllMessages()).containsSubsequence("BUILD FAILED", "Buildfile: " + folder + " is not a file"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 	}
 
 	/**

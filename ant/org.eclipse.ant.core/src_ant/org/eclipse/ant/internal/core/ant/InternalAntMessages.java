@@ -25,7 +25,6 @@ public class InternalAntMessages extends NLS {
 	public static String InternalAntRunner_Could_not_write_to_log_file;
 	public static String InternalAntRunner_BUILD_SUCCESSFUL_1;
 	public static String InternalAntRunner_Unknown_argument;
-	public static String InternalAntRunner_Buildfile_does_not_exist;
 	public static String InternalAntRunner_not_an_instance_of_apache_ant_BuildListener;
 	public static String InternalAntRunner_not_an_instance_of_apache_ant_BuildLogger;
 	public static String InternalAntRunner_specify_a_classname_using_the_listener_argument;
@@ -41,7 +40,6 @@ public class InternalAntMessages extends NLS {
 	public static String InternalAntRunner_Unable_to_instantiate_input_handler_class;
 	public static String InternalAntRunner_Default_target_does_not_exist;
 	public static String InternalAntRunner_anthome_must_be_set_to_use_ant_diagnostics;
-	public static String InternalAntRunner_Buildfile_is_not_a_file;
 	public static String InternalAntRunner_find_not_supported;
 	public static String InternalAntRunner_157;
 

@@ -31,7 +31,6 @@ import java.util.HashMap;
 import java.util.Hashtable;
 import java.util.Iterator;
 import java.util.List;
-import java.util.ListIterator;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Properties;
@@ -63,6 +62,7 @@ import org.eclipse.ant.core.Property;
 import org.eclipse.ant.core.TargetInfo;
 import org.eclipse.ant.core.Task;
 import org.eclipse.ant.core.Type;
+import org.eclipse.ant.internal.common.BuildFileParser;
 import org.eclipse.ant.internal.core.AbstractEclipseBuildLogger;
 import org.eclipse.ant.internal.core.AntCoreUtil;
 import org.eclipse.ant.internal.core.AntSecurityManager;
@@ -170,7 +170,10 @@ public class InternalAntRunner {
 
 	private String fEarlyErrorMessage = null;
 
-	private boolean unknownTargetsFound = false;
+	/**
+	 * Target names that came from the argument list, checked against the parsed project in {@link #run(List)}.
+	 */
+	private final List<String> argumentTargets = new ArrayList<>();
 
 	/**
 	 * Adds a build listener.
@@ -316,6 +319,15 @@ public class InternalAntRunner {
 		}
 	}
 
+	/**
+	 * Prepares a project for parsing: contributed tasks, contributed types and properties, in that order.
+	 */
+	private void prepareProject(Project project, boolean substituteVariables) {
+		setTasks(project);
+		setTypes(project);
+		setProperties(project, substituteVariables);
+	}
+
 	private void setTasks(Project project) {
 		List<Task> tasks = AntCorePlugin.getPlugin().getPreferences().getTasks();
 		for (Task task : tasks) {
@@ -348,15 +360,7 @@ public class InternalAntRunner {
 	 *            The project to configure
 	 */
 	protected void parseBuildFile(Project project) {
-		File buildFile = new File(getBuildFileLocation());
-		if (!buildFile.exists()) {
-			throw new BuildException(MessageFormat.format(InternalAntMessages.InternalAntRunner_Buildfile_does_not_exist, buildFile.getAbsolutePath()));
-		}
-		if (!buildFile.isFile()) {
-			throw new BuildException(MessageFormat.format(InternalAntMessages.InternalAntRunner_Buildfile_is_not_a_file, buildFile.getAbsolutePath()));
-		}
-
-		ProjectHelper.configureProject(project, buildFile);
+		BuildFileParser.parse(project, getBuildFileLocation());
 	}
 
 	/**
@@ -372,8 +376,6 @@ public class InternalAntRunner {
 			Project antProject = new InternalProject2();
 			processAntHome(false);
 			antProject.init();
-			setTypes(antProject);
-			setTasks(antProject);
 			boolean exceptionState = processProperties(AntCoreUtil.getArrayList(extraArguments));
 			if (fEarlyErrorMessage != null) {
 				if (exceptionState) {
@@ -381,7 +383,7 @@ public class InternalAntRunner {
 				}
 			}
 
-			setProperties(antProject, false);
+			prepareProject(antProject, false);
 			new InputHandlerSetter().setInputHandler(antProject, "org.eclipse.ant.internal.core.ant.NullInputHandler"); //$NON-NLS-1$
 			parseBuildFile(antProject);
 			defaultTarget = antProject.getDefaultTarget();
@@ -414,41 +416,6 @@ public class InternalAntRunner {
 										defaultTarget, "'")); //$NON-NLS-1$
 			}
 			return infos;
-		}
-		finally {
-			processAntHome(true);
-		}
-	}
-
-	/**
-	 * Returns a list of target names in the build script.
-	 *
-	 * @return a list of target names
-	 */
-	private List<String> getTargetNames() {
-		try {
-			setJavaClassPath();
-			Project antProject = new InternalProject2();
-			processAntHome(false);
-			antProject.init();
-			setTypes(antProject);
-			setTasks(antProject);
-			processProperties(AntCoreUtil.getArrayList(extraArguments));
-
-			setProperties(antProject, false);
-			new InputHandlerSetter().setInputHandler(antProject, "org.eclipse.ant.internal.core.ant.NullInputHandler"); //$NON-NLS-1$
-			parseBuildFile(antProject);
-			Hashtable<String, Target> projectTargets = antProject.getTargets();
-			ArrayList<String> names = new ArrayList<>();
-			for (Target target : projectTargets.values()) {
-				String name = target.getName();
-				if (name.length() == 0) {
-					// "no name" implicit target of Ant 1.6
-					continue;
-				}
-				names.add(name);
-			}
-			return names;
 		}
 		finally {
 			processAntHome(true);
@@ -575,7 +542,7 @@ public class InternalAntRunner {
 
 			// properties can only be set after buildStarted as some listeners/loggers
 			// depend on this (e.g. XMLLogger)
-			setProperties(getCurrentProject(), true);
+			prepareProject(getCurrentProject(), true);
 
 			if (argList != null && !argList.isEmpty()) {
 				try {
@@ -608,11 +575,13 @@ public class InternalAntRunner {
 			if (!projectHelp) {
 				logMessage(currentProject, MessageFormat.format(InternalAntMessages.InternalAntRunner_Build_file, getBuildFileLocation()), Project.MSG_INFO);
 
-				setTasks(getCurrentProject());
-				setTypes(getCurrentProject());
-
 				getCurrentProject().setKeepGoingMode(keepGoing);
 				parseBuildFile(getCurrentProject());
+
+				if (!processArgumentTargets()) {
+					executed = false;
+					return;
+				}
 			}
 
 			createMonitorBuildListener(getCurrentProject());
@@ -1065,13 +1034,35 @@ public class InternalAntRunner {
 		}
 
 		if (!commands.isEmpty()) {
-			processUnrecognizedTargets(commands);
-		}
-
-		if (!commands.isEmpty()) {
 			processTargets(commands);
 		}
 
+		return true;
+	}
+
+	/**
+	 * Checks the targets given as command line arguments against the parsed project. Unknown names are reported and dropped, the known ones are
+	 * added to the targets to execute.
+	 *
+	 * @return <code>false</code> if target names were given but none of them is known
+	 */
+	private boolean processArgumentTargets() {
+		boolean unknownTargetsFound = false;
+		Hashtable<String, Target> projectTargets = getCurrentProject().getTargets();
+		for (String target : argumentTargets) {
+			// The implicit target has an empty name and can't be requested
+			if (!target.isEmpty() && projectTargets.containsKey(target)) {
+				if (targets == null) {
+					targets = new Vector<>(argumentTargets.size());
+				}
+				targets.add(target);
+			} else {
+				String message = MessageFormat.format(InternalAntMessages.InternalAntRunner_unknown_target, target);
+				logMessage(currentProject, message, Project.MSG_WARN);
+				unknownTargetsFound = true;
+			}
+		}
+		argumentTargets.clear();
 		if (unknownTargetsFound && (targets == null || targets.isEmpty())) {
 			// Some targets are specified but none of them are good. Hence quit
 			// https://bugs.eclipse.org/bugs/show_bug.cgi?id=352536
@@ -1079,25 +1070,6 @@ public class InternalAntRunner {
 			return false;
 		}
 		return true;
-	}
-
-	/**
-	 * Checks for unrecognized targets on the command line and removes them.
-	 *
-	 * @since 3.6
-	 */
-	private void processUnrecognizedTargets(List<String> commands) {
-		List<String> names = getTargetNames();
-		ListIterator<String> iterator = commands.listIterator();
-		while (iterator.hasNext()) {
-			String target = iterator.next();
-			if (!names.contains(target)) {
-				iterator.remove();
-				String message = MessageFormat.format(InternalAntMessages.InternalAntRunner_unknown_target, target);
-				logMessage(currentProject, message, Project.MSG_WARN);
-				unknownTargetsFound = true;
-			}
-		}
 	}
 
 	/**
@@ -1135,12 +1107,7 @@ public class InternalAntRunner {
 	 * Checks for targets specified at the command line.
 	 */
 	protected void processTargets(List<String> commands) {
-		if (targets == null) {
-			targets = new Vector<>(commands.size());
-		}
-		for (String string : commands) {
-			targets.add(string);
-		}
+		argumentTargets.addAll(commands);
 	}
 
 	/**
