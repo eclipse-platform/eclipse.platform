@@ -280,6 +280,26 @@ public class OptionTests extends AbstractAntTest {
 	}
 
 	/**
+	 * Tests specifying a -buildfile that does not exist
+	 */
+	@Test
+	public void testBuildFileDoesNotExist() {
+		String missing = getProject().getLocation().append("missing.xml").toFile().getAbsolutePath(); //$NON-NLS-1$
+		CoreException e = assertThrows(CoreException.class, () -> run("TestForEcho.xml", new String[] { "-buildfile", missing })); //$NON-NLS-1$ //$NON-NLS-2$
+		assertEquals("Buildfile: " + missing + " does not exist", e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
+	}
+
+	/**
+	 * Tests specifying a folder as the -buildfile
+	 */
+	@Test
+	public void testBuildFileIsNotAFile() {
+		String folder = getProject().getFolder("buildfiles").getLocation().toFile().getAbsolutePath(); //$NON-NLS-1$
+		CoreException e = assertThrows(CoreException.class, () -> run("TestForEcho.xml", new String[] { "-buildfile", folder })); //$NON-NLS-1$ //$NON-NLS-2$
+		assertEquals("Buildfile: " + folder + " is not a file", e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
+	}
+
+	/**
 	 * Tests specifying the -buildfile
 	 */
 	@Test

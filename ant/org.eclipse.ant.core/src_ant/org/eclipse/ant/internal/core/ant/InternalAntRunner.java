@@ -62,6 +62,7 @@ import org.eclipse.ant.core.Property;
 import org.eclipse.ant.core.TargetInfo;
 import org.eclipse.ant.core.Task;
 import org.eclipse.ant.core.Type;
+import org.eclipse.ant.internal.common.BuildFileParser;
 import org.eclipse.ant.internal.core.AbstractEclipseBuildLogger;
 import org.eclipse.ant.internal.core.AntCoreUtil;
 import org.eclipse.ant.internal.core.AntSecurityManager;
@@ -359,15 +360,7 @@ public class InternalAntRunner {
 	 *            The project to configure
 	 */
 	protected void parseBuildFile(Project project) {
-		File buildFile = new File(getBuildFileLocation());
-		if (!buildFile.exists()) {
-			throw new BuildException(MessageFormat.format(InternalAntMessages.InternalAntRunner_Buildfile_does_not_exist, buildFile.getAbsolutePath()));
-		}
-		if (!buildFile.isFile()) {
-			throw new BuildException(MessageFormat.format(InternalAntMessages.InternalAntRunner_Buildfile_is_not_a_file, buildFile.getAbsolutePath()));
-		}
-
-		ProjectHelper.configureProject(project, buildFile);
+		BuildFileParser.parse(project, getBuildFileLocation());
 	}
 
 	/**
